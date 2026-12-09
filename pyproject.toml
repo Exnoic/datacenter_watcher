@@ -12,3 +12,12 @@ dependencies = [
     "redfish>=3.4.2",
     "sqlmodel>=0.0.50",
 ]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]

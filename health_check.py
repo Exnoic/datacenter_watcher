@@ -11,7 +11,9 @@ from sensor_api import get_sensor_temp
 
 
 def health_check_servers(session: SessionDep):
+    """Poll every server. Returns (faulty_servers, healthy_servers)."""
     faulty_servers = []
+    healthy_servers = []
 
     for server in get_servers_db(session, 0, 100):
         try:
@@ -29,13 +31,18 @@ def health_check_servers(session: SessionDep):
 
         if health != "OK":
             faulty_servers.append(server)
+        else:
+            healthy_servers.append(server)
 
     session.commit()
-    return faulty_servers
+    return faulty_servers, healthy_servers
 
 
 def health_check_sensor(session: SessionDep):
-    sensors_with_rising = []
+    """Poll every sensor. Returns the sensors that were polled successfully
+    (including offline ones); air_flow_blocked decides which alerts to raise
+    and which to resolve."""
+    polled_sensors = []
 
     for sensor in get_sensors_db(session, 0, 100):
         try:
@@ -48,30 +55,32 @@ def health_check_sensor(session: SessionDep):
         session.add(Temperature(sensor_id=sensor.sensor_id, value=temp))
         session.flush()
 
-        rise = rise_temp(session, sensor)
-        if rise is not None and rise > 3:
-            sensors_with_rising.append(sensor)
+        polled_sensors.append(sensor)
 
     session.commit()
-    return sensors_with_rising
+    return polled_sensors
+
+
+def server_health_key(server: Server) -> str:
+    return f"server_health:{server.name}:rack{server.rack}"
 
 
 def health_check_runner():
-    print("running1")
     with Session(engine) as session:
         sensors = health_check_sensor(session)
-        servers: list[Server] = health_check_servers(session)
+        faulty_servers, healthy_servers = health_check_servers(session)
 
-        if len(sensors) > 0:
+        if sensors:
             air_flow_blocked(sensors)
 
-        if servers is not None and len(servers) > 0:
-            for server in servers:
-                key = f"server_health:{server.name}:rack{server.rack}"
-                send_notification(
-                    key,
-                    f"Server health is not OK on server {server.name} with serialnumber {server.serial_number} in rack {server.rack}",
-                )
+        for server in faulty_servers:
+            send_notification(
+                server_health_key(server),
+                f"Server health is not OK on server {server.name} with serialnumber {server.serial_number} in rack {server.rack}",
+            )
+
+        for server in healthy_servers:
+            resolve_notification(server_health_key(server))
 
 
 def rise_temp(session: Session, device: Server | Sensor, minutes: int = 1):
