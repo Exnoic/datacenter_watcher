@@ -15,7 +15,8 @@ import redfish_api
 import sensor_api
 from db import create_db_and_tables, get_sensors_db, get_server_db_data, get_servers_db, get_session
 from errors import AuthFailed, ConnectionFailed, NotFound, RedfishError, Timeout
-from health_check import health_check_runner, health_check_servers
+from health_check import health_check_runner
+from poller import PollerRunner
 from models import Notification
 
 STATUS = {NotFound: 404, AuthFailed: 502, Timeout: 504, ConnectionFailed: 503}
@@ -29,9 +30,12 @@ async def lifespan(app: FastAPI):
     scheduler.add_job(
         health_check_runner, "interval", seconds=30, max_instances=1, coalesce=True
     )
+    runner = PollerRunner()
+    scheduler.add_job(runner.tick, "interval", seconds=1, max_instances=1, coalesce=True)
     scheduler.start()
     yield
     scheduler.shutdown()
+    runner.shutdown()
 
 
 app = FastAPI(lifespan=lifespan)

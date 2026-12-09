@@ -7,7 +7,6 @@ from sqlmodel import Session, SQLModel, col, create_engine, select
 
 import health_check
 import notifications
-from errors import DeviceError
 from models import Notification, Sensor, Server, Temperature
 
 
@@ -59,43 +58,6 @@ def add_temps(session, sensor_id, values):
 def notes(engine, key):
     with Session(engine) as s:
         return s.exec(select(Notification).where(col(Notification.key) == key)).all()
-
-
-def test_server_alert_resolves_after_recovery(engine, monkeypatch):
-    with Session(engine) as s:
-        s.add(make_server())
-        s.commit()
-    key = health_check.server_health_key(make_server())
-
-    state = {"health": "Critical"}
-    monkeypatch.setattr(health_check, "get_server_health", lambda ip: state["health"])
-    monkeypatch.setattr(health_check, "get_server_temperature", lambda ip: 25.0)
-    monkeypatch.setattr(health_check, "get_sensors_db", lambda *a: [])
-
-    health_check.health_check_runner()
-    health_check.health_check_runner()  # no duplicate alert
-    n = notes(engine, key)
-    assert len(n) == 1 and n[0].resolved_at is None
-
-    state["health"] = "OK"
-    health_check.health_check_runner()
-    assert notes(engine, key)[0].resolved_at is not None
-
-
-def test_unreachable_server_stays_alerting(engine, monkeypatch):
-    with Session(engine) as s:
-        s.add(make_server())
-        s.commit()
-
-    def boom(ip):
-        raise DeviceError("down")
-
-    monkeypatch.setattr(health_check, "get_server_health", boom)
-    monkeypatch.setattr(health_check, "get_server_temperature", boom)
-    health_check.health_check_runner()
-    health_check.health_check_runner()
-    n = notes(engine, health_check.server_health_key(make_server()))
-    assert len(n) == 1 and n[0].resolved_at is None
 
 
 def test_airflow_alert_resolves_when_temperature_stabilises(engine):

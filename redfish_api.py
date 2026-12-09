@@ -81,3 +81,12 @@ def get_server_health(server_ip):
     data = get_server_data(server_ip, path)
     status = data["Status"]["HealthRollup"]
     return status
+
+
+def get_server_snapshot(server_ip: str) -> dict:
+    """Everything one poll needs: rollup health, thermal and power documents."""
+    return {
+        "health": get_server_health(server_ip),
+        "thermal": get_server_data(server_ip, "/redfish/v1/Chassis/1/Thermal"),
+        "power": get_server_data(server_ip, "/redfish/v1/Chassis/1/Power"),
+    }

@@ -76,6 +76,9 @@ PERSONALITY_ORDER = [
 ]
 
 # Weighted error types that can be injected into a request.
+# How long a sensor dropout ("blink": no reading, UnavailableOffline, Critical) lasts.
+DROPOUT_SECONDS = (2.0, 15.0)
+
 # Errors injected at random (weight = relative share when an error fires).
 # This list is the single source of truth: injection picks from it and the
 # /mockup/errors route publishes it.
@@ -177,7 +180,7 @@ class Sensor:
         self.decimals = decimals
         self.number = number
         self.current = None
-        self.failed = False
+        self.failed_until = 0.0     # wall-clock end of the current dropout
         self.value = None
         self.last_sample = None
 
@@ -191,15 +194,12 @@ class Sensor:
         self.last_sample = now
         # Converge faster after long gaps so rarely polled values aren't stale.
         alpha = max(0.25, 1 - math.exp(-dt / 8.0))
-        if self.failed:
-            # A failed sensor recovers after a few reads.
-            if rng.random() < 0.25:
-                self.failed = False
-            else:
-                self.value = None
-                return
-        elif rng.random() < self.fail_chance:
-            self.failed = True
+        if now < self.failed_until:
+            # A dropout lasts a real length of time, whether or not anyone polls.
+            self.value = None
+            return
+        if rng.random() < self.fail_chance:
+            self.failed_until = now + rng.uniform(*DROPOUT_SECONDS)
             self.value = None
             return
 
@@ -281,6 +281,7 @@ class MockServer:
         self.fan_count = prng.choice([4, 6, 6, 8])
         self.psu_count = prng.choice([1, 2, 2])
         self.has_gpu = prng.random() < 0.3
+        self.dead_psus: set[int] = set()   # 1-based PSU numbers; set by scenarios/tests
         self.power_state = "On"
         self.boot_time = time.time()
         self.sessions = {}
@@ -489,6 +490,31 @@ class MockServer:
                       "ManagedBy": [{"@odata.id": "/redfish/v1/Managers/1"}]},
         }
 
+    def fan_redundancy(self):
+        """Fan redundancy only degrades when a fan really fails (it is running
+        and below its critical threshold), never on a sensor dropout."""
+        lost = any(s.value is not None and s.state_health()[1] == "Critical"
+                   for s in self.of_kind("fan"))
+        return {
+            "@odata.id": "/redfish/v1/Chassis/1/Thermal#/Redundancy/0",
+            "MemberId": "0",
+            "Name": "Fan Redundancy",
+            "Mode": "N+1",
+            "MinNumNeeded": max(1, self.fan_count - 1),
+            "Status": {"State": "Enabled", "Health": "Critical" if lost else "OK"},
+        }
+
+    def psu_redundancy(self):
+        lost = bool(self.dead_psus) and self.psu_count > 1
+        return {
+            "@odata.id": "/redfish/v1/Chassis/1/Power#/Redundancy/0",
+            "MemberId": "0",
+            "Name": "PSU Redundancy",
+            "Mode": "Failover",
+            "MinNumNeeded": 1,
+            "Status": {"State": "Enabled", "Health": "Critical" if lost else "OK"},
+        }
+
     def thermal(self):
         temps = []
         for i, s in enumerate(self.of_kind("temp")):
@@ -533,6 +559,7 @@ class MockServer:
             "Status": {"State": "Enabled", "HealthRollup": self.health_rollup({"temp", "fan"})},
             "Temperatures": temps,
             "Fans": fans,
+            "Redundancy": [self.fan_redundancy()],
         }
 
     def power(self):
@@ -550,8 +577,13 @@ class MockServer:
                 "LineInputVoltage": round(self.rng.gauss(230, 1.5), 1),
                 "PowerCapacityWatts": self.psu_capacity,
                 "PowerOutputWatts": round(share + self.rng.gauss(0, 3), 0),
-                "Status": psu_temp.status() if psu_temp else {"State": "Enabled", "Health": "OK"},
+                "Status": ({"State": "Enabled", "Health": "Critical"}
+                           if (i + 1) in self.dead_psus
+                           else psu_temp.status() if psu_temp
+                           else {"State": "Enabled", "Health": "OK"}),
             })
+            if (i + 1) in self.dead_psus:
+                psus[-1]["PowerOutputWatts"] = 0
         volts = []
         for i, s in enumerate(self.of_kind("voltage")):
             t = s.thresholds
@@ -588,6 +620,7 @@ class MockServer:
                 "Status": total.status(),
             }],
             "PowerSupplies": psus,
+            "Redundancy": [self.psu_redundancy()],
             "Voltages": volts,
         }
 

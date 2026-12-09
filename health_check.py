@@ -2,40 +2,11 @@ from datetime import UTC, datetime, timedelta
 
 from sqlmodel import Session, col, select
 
-from db import SessionDep, engine, get_sensors_db, get_servers_db
+from db import SessionDep, engine, get_sensors_db
 from errors import DeviceError, DeviceOffline
 from models import Sensor, Server, Temperature
 from notifications import resolve_notification, send_notification
-from redfish_api import get_server_health, get_server_temperature
 from sensor_api import get_sensor_temp
-
-
-def health_check_servers(session: SessionDep):
-    """Poll every server. Returns (faulty_servers, healthy_servers)."""
-    faulty_servers = []
-    healthy_servers = []
-
-    for server in get_servers_db(session, 0, 100):
-        try:
-            health = get_server_health(server.ip)
-            temp = get_server_temperature(server.ip)
-        except DeviceError as error:
-            server.health = "Unreachable"
-            faulty_servers.append(server)
-            session.add(server)
-            continue
-
-        server.health = health
-        session.add(server)
-        session.add(Temperature(server_serial=server.serial_number, value=temp))
-
-        if health != "OK":
-            faulty_servers.append(server)
-        else:
-            healthy_servers.append(server)
-
-    session.commit()
-    return faulty_servers, healthy_servers
 
 
 def health_check_sensor(session: SessionDep):
@@ -61,26 +32,14 @@ def health_check_sensor(session: SessionDep):
     return polled_sensors
 
 
-def server_health_key(server: Server) -> str:
-    return f"server_health:{server.name}:rack{server.rack}"
-
-
 def health_check_runner():
+    """Poll the standalone sensors and check for airflow blockage.
+    Servers are polled by poller.py."""
     with Session(engine) as session:
         sensors = health_check_sensor(session)
-        faulty_servers, healthy_servers = health_check_servers(session)
 
-        if sensors:
-            air_flow_blocked(sensors)
-
-        for server in faulty_servers:
-            send_notification(
-                server_health_key(server),
-                f"Server health is not OK on server {server.name} with serialnumber {server.serial_number} in rack {server.rack}",
-            )
-
-        for server in healthy_servers:
-            resolve_notification(server_health_key(server))
+    if sensors:
+        air_flow_blocked(sensors)
 
 
 def rise_temp(session: Session, device: Server | Sensor, minutes: int = 1):
