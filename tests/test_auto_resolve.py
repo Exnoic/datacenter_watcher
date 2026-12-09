@@ -9,7 +9,6 @@ import health_check
 import notifications
 from models import Notification, Sensor, Server, Temperature
 
-
 _ids = itertools.count(1)
 
 
@@ -114,7 +113,6 @@ def test_runner_resolves_airflow_for_sensor_that_stopped_rising(engine, monkeypa
         add_temps(s, "high", [20, 20, 20])
         health_check.air_flow_blocked(s.exec(select(Sensor)).all())
 
-    monkeypatch.setattr(health_check, "get_servers_db", lambda *a: [])
     readings = {"low": 25.0, "high": 20.0}
     monkeypatch.setattr(health_check, "get_sensor_temp", lambda ip: readings["low"])
     # Flat history for the low sensor so the rise is gone.

@@ -20,7 +20,7 @@ def health_check_sensor(session: SessionDep):
             temp = get_sensor_temp(sensor.ip)
         except DeviceOffline:
             temp = None
-        except DeviceError as error:
+        except DeviceError:
             continue
 
         session.add(Temperature(sensor_id=sensor.sensor_id, value=temp))
@@ -38,8 +38,8 @@ def health_check_runner():
     with Session(engine) as session:
         sensors = health_check_sensor(session)
 
-    if sensors:
-        air_flow_blocked(sensors)
+        if sensors:
+            air_flow_blocked(sensors)
 
 
 def rise_temp(session: Session, device: Server | Sensor, minutes: int = 1):

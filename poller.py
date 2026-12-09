@@ -149,12 +149,11 @@ class Poller:
                 f"Server {server.name} with serialnumber {server.serial_number} "
                 f"in rack {server.rack} is unreachable"
             )
-        elif obs.health_trusted:
-            if obs.health != "OK":
-                present["health"] = (
-                    f"Server health is not OK on server {server.name} with "
-                    f"serialnumber {server.serial_number} in rack {server.rack}"
-                )
+        elif obs.health_trusted and obs.health != "OK":
+            present["health"] = (
+                f"Server health is not OK on server {server.name} with "
+                f"serialnumber {server.serial_number} in rack {server.rack}"
+            )
         # else: some sensor is offline, so the rollup health can't be believed;
         # the health key is left exactly as it was this poll.
         skip = {"health"} if obs.reachable and not obs.health_trusted else set()

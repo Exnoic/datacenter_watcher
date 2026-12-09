@@ -144,3 +144,5 @@ Each route returns every error a device can produce in three groups: `random_err
 These routes never get random errors.
 
 `poll_temps.py` polls both the Redfish servers and the sensors. Use `--sensors 0` or `--count 0` to skip either group.
+
+Sensor dropouts ("blinks": no reading, `UnavailableOffline`, Health `Critical`) last 2–15 seconds of real time, regardless of how often the server is polled. Thermal and Power include a `Redundancy` entry that only degrades when a fan really fails or a PSU is in `dead_psus`.
