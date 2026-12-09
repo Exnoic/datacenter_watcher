@@ -1,6 +1,3 @@
-from datetime import UTC, datetime, timedelta
-from time import time
-
 import httpx
 
 from errors import (
@@ -12,8 +9,6 @@ from errors import (
     raise_for_status,
     with_retries,
 )
-
-MAX_READING_AGE = timedelta(seconds=60)
 
 def _get_once(ip: str, path:str):
     try:
@@ -36,10 +31,6 @@ def _get_once(ip: str, path:str):
         raise ServerError(resp.status_code, resp.text)
 
     return body["data"]
-
-
-def get_sensor_info(ip):
-    return with_retries(lambda: _get_once(ip, "/api/v1/info"))
 
 
 def get_sensor_temp(ip):

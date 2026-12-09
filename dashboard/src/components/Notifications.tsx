@@ -27,7 +27,7 @@ export function Notifications() {
     })
     if (!res.ok) {
       const error = await res.json().catch(() => ({}));
-      throw new Error(error.detal ?? `HTTP ${res.status}`);
+      throw new Error(error.detail ?? `HTTP ${res.status}`);
     }
     await load();
   };

@@ -71,7 +71,6 @@ def observe(server: Server) -> Observation:
 @dataclass
 class Tracker:
     serial: str
-    name: str
     rack: int
     last_poll: float = float("-inf")
     fast_until: float = 0.0
@@ -122,7 +121,7 @@ class Poller:
     def poll(self, server: Server, obs: Observation | None = None) -> None:
         now = self.clock()
         t = self.trackers.setdefault(
-            server.serial_number, Tracker(server.serial_number, server.name, server.rack)
+            server.serial_number, Tracker(server.serial_number, server.rack)
         )
         t.rack = server.rack
         t.last_poll = now

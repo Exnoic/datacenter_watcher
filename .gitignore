@@ -12,3 +12,4 @@ wheels/
 # Local
 .env
 *.db
+.DS_Store

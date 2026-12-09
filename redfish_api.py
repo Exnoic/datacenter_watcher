@@ -1,5 +1,4 @@
 import os
-import time
 from contextlib import suppress
 
 import redfish
@@ -14,7 +13,6 @@ from errors import (
     AuthFailed,
     BadResponse,
     ConnectionFailed,
-    RedfishError,
     ServiceUnavailable,
     check_bmc,
     with_retries,
@@ -63,17 +61,8 @@ def _get_once(server_ip: str, path: str):
             client.logout()
 
 
-def get_server_data(server_ip: str, path: str, retires: int = 3):
-    return with_retries(lambda: _get_once(server_ip, path), retires)
-
-
-def get_server_temperature(server_ip: str):
-    path = "/redfish/v1/Chassis/1/Thermal"
-    data = get_server_data(server_ip, path)
-    for temp in data["Temperatures"]:
-        if temp["PhysicalContext"] == "Intake":
-            return temp["ReadingCelsius"]
-    return None
+def get_server_data(server_ip: str, path: str, retries: int = 3):
+    return with_retries(lambda: _get_once(server_ip, path), retries)
 
 
 def get_server_health(server_ip):

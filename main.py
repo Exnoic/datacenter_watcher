@@ -1,26 +1,21 @@
 import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Annotated
-
 from apscheduler.schedulers.background import BackgroundScheduler
-from fastapi import APIRouter, Depends, FastAPI, Request
+from fastapi import APIRouter, FastAPI, Request
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
-from sqlmodel import Session, col, select
+from sqlmodel import col, select
 
 import db
 from notifications import resolve_notification
-import redfish_api
-import sensor_api
-from db import create_db_and_tables, get_sensors_db, get_server_db_data, get_servers_db, get_session
-from errors import AuthFailed, ConnectionFailed, NotFound, RedfishError, Timeout
+from db import SessionDep, create_db_and_tables, get_sensors_db, get_server_db_data, get_servers_db
+from errors import AuthFailed, ConnectionFailed, DeviceError, NotFound, Timeout
 from health_check import health_check_runner
 from poller import PollerRunner
 from models import Notification
 
 STATUS = {NotFound: 404, AuthFailed: 502, Timeout: 504, ConnectionFailed: 503}
-SessionDep = Annotated[Session, Depends(get_session)]
 
 
 @asynccontextmanager
@@ -43,23 +38,19 @@ api = APIRouter(prefix="/api")
 
 @app.post("/rack/create_zone/{rack}")
 async def create_zone(rack: str, session: SessionDep):
-    data = db.zone_creator_db(session, rack)
-    return data
+    return db.zone_creator_db(session, rack)
 
 @api.get("/servers")
 def get_all_servers(session: SessionDep):
-    data = get_servers_db(session, 0, 100)
-    return data
+    return get_servers_db(session)
 
 @api.get("/sensors")
-def get_all_sensors(sesion: SessionDep):
-    data = get_sensors_db(sesion, 0, 100)
-    return data
+def get_all_sensors(session: SessionDep):
+    return get_sensors_db(session)
 
 @api.get("/servers/{server_id}")
 def get_server_db(session: SessionDep, server_id: str):
-    data = get_server_db_data(server_id, session)
-    return data
+    return get_server_db_data(server_id, session)
 
 @api.get("/notifications")
 def active_alerts(session: SessionDep):
@@ -70,15 +61,12 @@ def active_alerts(session: SessionDep):
     ).all()
 
 @api.put("/notification/{key}/resolve")
-def resolve_notify(key: str, session: SessionDep):
-    response = resolve_notification(key=key)
-
-    return response
+def resolve_notify(key: str):
+    return resolve_notification(key)
 
 
-
-@app.exception_handler(RedfishError)
-def redfish_error_handler(request: Request, exc: RedfishError):
+@app.exception_handler(DeviceError)
+def device_error_handler(request: Request, exc: DeviceError):
     status = STATUS.get(type(exc), 502)
     return JSONResponse(
         status_code=status, content={"error": type(exc).__name__, "detail": str(exc)}

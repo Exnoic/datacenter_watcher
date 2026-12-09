@@ -10,8 +10,6 @@ class DeviceError(Exception):
     retry_after: float | None = None
 
 
-RedfishError = DeviceError
-
 class ConnectionFailed(DeviceError):
     retryable = True
     def __init__(self, url: str):
@@ -41,12 +39,12 @@ class BadResponse(DeviceError):
     retryable = True
 
 class DeviceOffline(DeviceError):
-    """The device sends respond."""
+    """The device is reachable but reports itself offline."""
 
 class ServerError(DeviceError):
     retryable = True
     def __init__(self, status: int, body: str):
-        super().__init__(f"Device truned HTTP {status}")
+        super().__init__(f"Device returned HTTP {status}")
         self.status = status
         self.body = body
 

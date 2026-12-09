@@ -1,7 +1,6 @@
 """Lägger in mock-servrarna i databasen. Kör: uv run seed.py"""
 
 import time
-from datetime import datetime, timezone
 
 import httpx
 from sqlmodel import Session
@@ -28,7 +27,6 @@ def fetch_system(ip: str, retries: int = 3) -> dict | None:
         time.sleep(0.5 * 2**attempt)
     return None
 
-# (ip:port, zon) – starta mocken med --sensor-base-port 8081
 # (ip:port, rack, zone). Start the mock with --sensor-base-port 8081
 SENSORS = [
     ("127.0.0.1:8081", 1, 1),
@@ -58,14 +56,11 @@ def seed_sensors(session: Session):
             print(f"✗ {ip}: not responding, skipping (run the script again)")
             continue
 
-        reading = fetch_sensor(ip, "/api/v1/temperature?unit=C")  # may be None if offline
-
         fields = {
             "sensor_id": info["sensor_id"],
             "ip": ip,
             "location": info.get("location", ""),
             "rack": rack,
-            "temp": reading.get("value") if reading else None,
             "serial": info.get("serial", ""),
             "firmware": info.get("firmware", ""),
             "zone": zone,
@@ -78,7 +73,7 @@ def seed_sensors(session: Session):
             sensor.sqlmodel_update(fields)
 
         session.add(sensor)
-        print(f"✓ {ip}: {fields['sensor_id']}, rack {rack}, {fields['temp']} °C, position {fields['position']}")
+        print(f"✓ {ip}: {fields['sensor_id']}, rack {rack}, position {fields['position']}")
 
 def main():
     create_db_and_tables()

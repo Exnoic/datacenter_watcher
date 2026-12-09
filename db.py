@@ -2,7 +2,7 @@ import os
 from pathlib import Path
 from typing import Annotated
 
-from fastapi import Depends, Query
+from fastapi import Depends
 from sqlmodel import Session, create_engine, select
 
 from models import Sensor, Server
@@ -31,59 +31,15 @@ def get_session():
 SessionDep = Annotated[Session, Depends(get_session)]
 
 
-def add_server_db(server: Server, session: SessionDep):
-    session.add(server)
-    session.commit()
-    session.refresh(server)
-    return server
+def get_server_db_data(server_id: str, session: Session):
+    return session.get(Server, server_id)
 
 
-def delete_server(server: Server, session: SessionDep):
-    session.delete(server)
-    session.commit()
+def get_servers_db(session: Session, offset: int = 0, limit: int = 100):
+    return session.exec(select(Server).offset(offset).limit(limit)).all()
 
-    return {"ok": True}
-
-
-def get_server_db_data(server_id: str, session: SessionDep):
-    server = session.get(Server, server_id)
-    return server
-
-
-def get_servers_db(
-    session: SessionDep,
-    offset: int = 0,
-    limit: Annotated[int, Query(le=100)] = 100,
-):
-    servers = session.exec(select(Server).offset(offset).limit(limit)).all()
-    return servers
-
-def add_sensor_db(server: Sensor, session: SessionDep):
-    session.add(server)
-    session.commit()
-    session.refresh(server)
-    return server
-
-
-def delete_sensor_db(server: Sensor, session: SessionDep):
-    session.delete(server)
-    session.commit()
-
-    return {"ok": True}
-
-
-def get_sensor_db(sensor_id: str, session: SessionDep):
-    sensor = session.get(Sensor, sensor_id)
-    return sensor
-
-
-def get_sensors_db(
-    session: SessionDep,
-    offset: int = 0,
-    limit: Annotated[int, Query(le=100)] = 100,
-):
-    servers = session.exec(select(Sensor).offset(offset).limit(limit)).all()
-    return servers
+def get_sensors_db(session: Session, offset: int = 0, limit: int = 100):
+    return session.exec(select(Sensor).offset(offset).limit(limit)).all()
 
 def zone_creator_db(session, rack):
     servers = session.exec(

@@ -24,8 +24,6 @@ def health_check_sensor(session: SessionDep):
             continue
 
         session.add(Temperature(sensor_id=sensor.sensor_id, value=temp))
-        session.flush()
-
         polled_sensors.append(sensor)
 
     session.commit()
@@ -62,7 +60,9 @@ def rise_temp(session: Session, device: Server | Sensor, minutes: int = 1):
     if len(readings) < 2:
         return None
 
-    return readings[-1].value - readings[0].value
+    first, last = readings[0].value, readings[-1].value
+    assert first is not None and last is not None  # filtered by the query
+    return last - first
 
 
 def air_flow_blocked(sensors: list[Sensor]):

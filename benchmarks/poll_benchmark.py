@@ -11,7 +11,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 
 from models import Server
-from poller import Poller, observe
+from poller import Poller
 
 
 def make_server(i: int, port: int, per_rack: int) -> Server:

@@ -8,13 +8,7 @@ from models import Notification
 
 def send_notification(key: str, message: str):
     with Session(engine) as session:
-        active = session.exec(
-            select(Notification)
-            .where(col(Notification.key) == key)
-            .where(col(Notification.resolved_at).is_(None))
-        ).first()
-
-        if active is not None:
+        if _active(session, key) is not None:
             return False
 
         session.add(Notification(key=key, message=message))
@@ -22,14 +16,17 @@ def send_notification(key: str, message: str):
 
     return True
 
-def resolve_notification(key: str, message: str | None = None):
-    with Session(engine) as session:
-        active = session.exec(
-            select(Notification)
-            .where(col(Notification.key) == key)
-            .where(col(Notification.resolved_at).is_(None))
-        ).first()
+def _active(session: Session, key: str) -> Notification | None:
+    return session.exec(
+        select(Notification)
+        .where(col(Notification.key) == key)
+        .where(col(Notification.resolved_at).is_(None))
+    ).first()
 
+
+def resolve_notification(key: str):
+    with Session(engine) as session:
+        active = _active(session, key)
         if active is None:
             return False
 
