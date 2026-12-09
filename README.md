@@ -50,7 +50,16 @@ Create rack zones for each sensor.
 curl -X POST http://127.0.0.1:8080/rack/create_zone/1
 ```
 
-Start the dashboard
+The API serves the built dashboard from `dashboard/dist` if it exists. Without
+it the API still starts (a warning is logged) and only the API is available.
+To serve the dashboard from the API, build it first:
+```bash
+cd dashboard
+npm install
+npm run build
+```
+
+Start the dashboard in development mode
 ```bash
 cd dashboard
 npm install

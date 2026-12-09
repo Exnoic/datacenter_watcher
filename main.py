@@ -1,4 +1,6 @@
+import logging
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Annotated
 
 from apscheduler.schedulers.background import BackgroundScheduler
@@ -79,4 +81,11 @@ def redfish_error_handler(request: Request, exc: RedfishError):
     )
 
 app.include_router(api)
-app.mount("/", StaticFiles(directory="dashboard/dist", html=True), name="dashboard")
+DASHBOARD_DIST = Path(__file__).parent / "dashboard" / "dist"
+if DASHBOARD_DIST.is_dir():
+    app.mount("/", StaticFiles(directory=DASHBOARD_DIST, html=True), name="dashboard")
+else:
+    logging.getLogger("uvicorn.error").warning(
+        "dashboard/dist not found; serving API only. "
+        "Run `npm run build` in dashboard/ to serve the dashboard."
+    )
