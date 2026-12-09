@@ -6,9 +6,9 @@ import httpx
 from sqlmodel import Session
 
 from db import create_db_and_tables, engine
+from errors import DeviceError
 from models import Sensor, Server
-
-AUTH = ("admin", "password")
+from redfish_api import get_system
 
 # (ip:port, rack, position i racket)
 RACK = 1
@@ -18,11 +18,8 @@ SERVERS = [(f"127.0.0.1:{8001 + i}", RACK, i) for i in range(10)]
 def fetch_system(ip: str, retries: int = 3) -> dict | None:
     for attempt in range(retries):
         try:
-            resp = httpx.get(f"http://{ip}/redfish/v1/Systems/1", auth=AUTH, timeout=5)
-            if resp.status_code == 200:
-                return resp.json()
-            print(f"  {ip}: HTTP {resp.status_code}, försöker igen")
-        except (httpx.HTTPError, ValueError) as e:  # ValueError = trasig JSON
+            return get_system(ip, retries=1)  # finds the system id itself (iDRAC/iLO/mock)
+        except DeviceError as e:
             print(f"  {ip}: {type(e).__name__}, försöker igen")
         time.sleep(0.5 * 2**attempt)
     return None

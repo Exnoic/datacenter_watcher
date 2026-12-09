@@ -43,14 +43,20 @@ def classify(thermal: dict[str, Any], power: dict[str, Any]) -> Faults:
                 result.has_unknown = True
 
     for fan in thermal.get("Fans", []):
-        state, _ = _status(fan)
+        state, health = _status(fan)
         reading = fan.get("Reading")
         if state == OFFLINE or reading is None:
             continue  # unknown, not broken
+        if state == "Absent":
+            continue  # empty fan slot (common on iDRAC/iLO)
         low = fan.get("LowerThresholdCritical")
-        if reading == 0 or (low is not None and reading <= low):
+        # iLO reports fan speed in percent without thresholds, so its own
+        # Critical health on a running fan is the only failure signal.
+        failed = low is not None and reading <= low
+        if reading == 0 or failed or (state == "Enabled" and health == "Critical"):
             name = fan.get("Name", "fan")
-            result.faults[f"fan:{name}"] = f"{name} reports {reading} RPM"
+            units = fan.get("ReadingUnits") or "RPM"
+            result.faults[f"fan:{name}"] = f"{name} reports {reading} {units}"
 
     for psu in power.get("PowerSupplies", []):
         state, health = _status(psu)
