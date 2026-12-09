@@ -97,7 +97,7 @@ def air_flow_blocked(sensors: list[Sensor]):
                 send_notification(
                     key=key,
                     message=(
-                        f"Possible airflow blockage in rack {sensor.rack}, zone {sensor.zone}: "
+                        f"Possible airflow blockage in rack {sensor.rack}, zone {sensor.zone} (sensor {sensor.sensor_id}): "
                         f"+{a_sensor_rise:.1f} °C while the zones above are stable"
                     ),
                 )

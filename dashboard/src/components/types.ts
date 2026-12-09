@@ -41,6 +41,8 @@ export type Notification = {
   id: number;
   key: string;
   message: string;
+  kind: string;
+  severity: "critical" | "warning";
   created_at: string;
   resolved_at: string | null;
 };

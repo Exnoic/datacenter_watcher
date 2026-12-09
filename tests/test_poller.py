@@ -174,3 +174,13 @@ def test_psu_and_redundancy_faults():
     }
     thermal = {"Redundancy": [{"Name": "Fan Redundancy", "Status": {"State": "Enabled", "Health": "OK"}}]}
     assert set(classify(thermal, power).faults) == {"psu:PSU1", "redundancy:PSU Redundancy"}
+
+
+def test_fault_message_names_server_and_rack():
+    msgs = []
+    e = Env()
+    e.poller.send = lambda k, m: msgs.append(m)
+    s = server()
+    for _ in range(CONFIRM_POLLS):
+        e.poll(s, fan_fault())
+    assert msgs == ["srvS1 (rack 1): Fan3 reports 0 RPM"]

@@ -62,5 +62,7 @@ class Notification(SQLModel, table=True):
     id: int | None = Field(default=None, primary_key=True)
     key: str = Field(index=True)
     message: str
+    kind: str = Field(default="other")  # fan, psu, redundancy, airflow, health, unreachable
+    severity: str = Field(default="warning")  # critical or warning
     created_at: datetime = Field(default_factory=lambda: datetime.now(UTC), index=True, sa_type=DateTime(timezone=True))
     resolved_at: datetime | None = Field(default=None, sa_type=DateTime(timezone=True))
