@@ -1,8 +1,7 @@
 from datetime import UTC, datetime
-from typing import Optional
 
 from sqlalchemy import BigInteger, CheckConstraint, DateTime, Identity
-from sqlmodel import Field, Relationship, SQLModel
+from sqlmodel import Field, SQLModel
 
 
 class Server(SQLModel, table=True):
@@ -11,13 +10,11 @@ class Server(SQLModel, table=True):
     ip: str = Field(index=True)
     model: str
     health: str
-    temperatures: list["Temperature"] = Relationship(back_populates="server")
     bios_version: str
     manufacturer: str
     power_state: str
     processor_model: str
     memory: str
-    timestamp: datetime = Field(default_factory=lambda: datetime.now(UTC), index=True, sa_type=DateTime(timezone=True))
     rack: int
     position: int
     zone: int = Field(default = 0)
@@ -28,12 +25,8 @@ class Sensor(SQLModel, table=True):
     ip: str
     location: str
     rack: int
-    temperatures: list["Temperature"] = Relationship(back_populates="sensor")
-    serial: str
-    firmware: str
     position: int
     zone: int = Field(default = 0)
-    timestamp: datetime = Field(default_factory=lambda: datetime.now(UTC), index=True, sa_type=DateTime(timezone=True))
 
 class Temperature(SQLModel, table=True):
     __table_args__ = (
@@ -54,9 +47,6 @@ class Temperature(SQLModel, table=True):
 
     server_serial: str | None = Field(default=None, foreign_key="server.serial_number", index=True)
     sensor_id: str | None = Field(default=None, foreign_key="sensor.sensor_id", index=True)
-
-    server: Optional["Server"] = Relationship(back_populates="temperatures")
-    sensor: Optional["Sensor"] = Relationship(back_populates="temperatures")
 
 class Notification(SQLModel, table=True):
     id: int | None = Field(default=None, primary_key=True)

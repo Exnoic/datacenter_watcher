@@ -40,7 +40,7 @@ def make_server(serial="S1", rack=1):
 def make_sensor(sensor_id, zone, rack=1):
     return Sensor(
         sensor_id=sensor_id, ip="2.2.2.2", location="l", rack=rack,
-        serial=sensor_id, firmware="1", position=zone, zone=zone,
+        position=zone, zone=zone,
     )
 
 

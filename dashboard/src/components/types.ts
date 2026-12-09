@@ -11,7 +11,6 @@ export type Server = {
   power_state: string;
   processor_model: string;
   memory: string;
-  timestamp: string;
   rack: number;
   position: number;
   zone: number;
@@ -22,11 +21,8 @@ export type Sensor = {
   ip: string;
   location: string;
   rack: number;
-  serial: string;
-  firmware: string;
   position: number;
   zone: number;
-  timestamp: string;
 };
 
 export type Temperature = {
