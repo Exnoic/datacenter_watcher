@@ -1,3 +1,4 @@
+import itertools
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -8,6 +9,17 @@ import health_check
 import notifications
 from errors import DeviceError
 from models import Notification, Sensor, Server, Temperature
+
+
+_ids = itertools.count(1)
+
+
+@event.listens_for(Temperature, "before_insert")
+def _assign_temperature_id(mapper, connection, target):
+    # Temperature has a composite PK (Timescale hypertable); SQLite can't
+    # autoincrement it, so assign ids by hand in tests.
+    if target.id is None:
+        target.id = next(_ids)
 
 
 @pytest.fixture
