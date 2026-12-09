@@ -165,6 +165,8 @@ class Poller:
                 self.rack_fast_until[t.rack] = now + SETTLE_SECONDS
             if key not in t.confirmed and t.seen[key] >= CONFIRM_POLLS:
                 t.confirmed.add(key)
+                if key not in ("health", "unreachable"):
+                    message = f"{server.name} (rack {server.rack}): {message}"
                 self.send(self._notify_key(server, key), message)
                 self._bump(t, key, now)
 

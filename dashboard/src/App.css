@@ -126,3 +126,23 @@ section {
     padding-left: 0;
   }
 }
+
+/* Notification severity */
+.notifications li.severity-critical {
+  border-left: 4px solid #d93025;
+  background: #fdecea;
+}
+
+.notifications li.severity-warning {
+  border-left: 4px solid #f9ab00;
+  background: #fef7e0;
+}
+
+.notifications .badge {
+  font-size: 0.75em;
+  font-weight: 600;
+  text-transform: uppercase;
+}
+
+.severity-critical .badge { color: #b3261e; }
+.severity-warning .badge { color: #8a5a00; }

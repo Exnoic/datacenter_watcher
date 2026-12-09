@@ -2,13 +2,13 @@ import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
 from apscheduler.schedulers.background import BackgroundScheduler
-from fastapi import APIRouter, FastAPI, Request
+from fastapi import APIRouter, FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from sqlmodel import col, select
 
 import db
-from notifications import resolve_notification
+from notifications import is_auto_managed, resolve_notification
 from db import SessionDep, create_db_and_tables, get_sensors_db, get_server_db_data, get_servers_db
 from errors import AuthFailed, ConnectionFailed, DeviceError, NotFound, Timeout
 from health_check import health_check_runner
@@ -61,7 +61,17 @@ def active_alerts(session: SessionDep):
     ).all()
 
 @api.put("/notification/{key}/resolve")
-def resolve_notify(key: str):
+def resolve_notify(session: SessionDep, key: str):
+    active = session.exec(
+        select(Notification)
+        .where(col(Notification.key) == key)
+        .where(col(Notification.resolved_at).is_(None))
+    ).first()
+    if active is not None and is_auto_managed(active.kind):
+        raise HTTPException(
+            status_code=409,
+            detail="This alert clears itself when the fault is gone",
+        )
     return resolve_notification(key)
 
 
