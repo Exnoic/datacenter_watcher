@@ -1,7 +1,7 @@
 from datetime import UTC, datetime
 from typing import Optional
 
-from sqlalchemy import CheckConstraint
+from sqlalchemy import BigInteger, CheckConstraint, DateTime, Identity
 from sqlmodel import Field, Relationship, SQLModel
 
 
@@ -17,7 +17,7 @@ class Server(SQLModel, table=True):
     power_state: str
     processor_model: str
     memory: str
-    timestamp: datetime = Field(default_factory=lambda: datetime.now(UTC), index=True)
+    timestamp: datetime = Field(default_factory=lambda: datetime.now(UTC), index=True, sa_type=DateTime(timezone=True))
     rack: int
     position: int
     zone: int = Field(default = 0)
@@ -33,7 +33,7 @@ class Sensor(SQLModel, table=True):
     firmware: str
     position: int
     zone: int = Field(default = 0)
-    timestamp: datetime = Field(default_factory=lambda: datetime.now(UTC), index=True)
+    timestamp: datetime = Field(default_factory=lambda: datetime.now(UTC), index=True, sa_type=DateTime(timezone=True))
 
 class Temperature(SQLModel, table=True):
     __table_args__ = (
@@ -41,9 +41,16 @@ class Temperature(SQLModel, table=True):
             "(server_serial IS NULL) != (sensor_id IS NULL)", name="temperature_one_source",),
     )
 
-    id: int | None = Field(primary_key=True, default=None)
+    # Hypertable on "timestamp": Timescale requires the partition column in the PK.
+    id: int | None = Field(
+        default=None, primary_key=True,
+        sa_type=BigInteger, sa_column_args=[Identity()],
+    )
+    timestamp: datetime = Field(
+        default_factory=lambda: datetime.now(UTC),
+        primary_key=True, sa_type=DateTime(timezone=True),
+    )
     value: float | None
-    timestamp: datetime = Field(default_factory=lambda: datetime.now(UTC), index=True)
 
     server_serial: str | None = Field(default=None, foreign_key="server.serial_number", index=True)
     sensor_id: str | None = Field(default=None, foreign_key="sensor.sensor_id", index=True)
@@ -55,5 +62,5 @@ class Notification(SQLModel, table=True):
     id: int | None = Field(default=None, primary_key=True)
     key: str = Field(index=True)
     message: str
-    created_at: datetime = Field(default_factory=lambda: datetime.now(UTC), index=True)
-    resolved_at: datetime | None = None
+    created_at: datetime = Field(default_factory=lambda: datetime.now(UTC), index=True, sa_type=DateTime(timezone=True))
+    resolved_at: datetime | None = Field(default=None, sa_type=DateTime(timezone=True))

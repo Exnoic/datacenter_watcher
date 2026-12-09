@@ -19,16 +19,24 @@ possible airflow blockage in the rack.
 Tech stack is the following
 Backend: Python, FastAPI, SQLModel and APScheduler.
 Frontend: Vite, React and Typescript.
-Database: SQLite
+Database: PostgreSQL with the TimescaleDB extension (readings are a hypertable, 90 day retention)
 
 Start the mockup datacenter
 ```bash
 python3 mockup_servers/redfish_mockup.py --sensor-base-port 8081
 ```
 
+Start the database (Postgres + TimescaleDB) and apply migrations. Migrations also
+run automatically when the API or seed script starts. `DATABASE_URL` overrides the
+default, see `.env.example`.
+```bash
+docker compose up -d db
+uv sync
+uv run alembic upgrade head
+```
+
 Seed the database with mockup units.
 ```bash
-uv sync
 uv run seed.py
 ```
 

@@ -1,20 +1,26 @@
+import os
+from pathlib import Path
 from typing import Annotated
 
 from fastapi import Depends, Query
-from sqlalchemy import event
-from sqlmodel import Session, SQLModel, create_engine, select
+from sqlmodel import Session, create_engine, select
 
 from models import Sensor, Server
 
-sqlite_file = "database.db"
-sqlite_url = f"sqlite:///{sqlite_file}"
+DATABASE_URL = os.environ.get(
+    "DATABASE_URL",
+    "postgresql+psycopg://datacenter:datacenter@localhost:5432/datacenter",
+)
 
-connect_args = {"check_same_thread": False}
-engine = create_engine(sqlite_url, connect_args=connect_args)
+engine = create_engine(DATABASE_URL, pool_pre_ping=True)
 
 
 def create_db_and_tables():
-    SQLModel.metadata.create_all(engine)
+    """Apply Alembic migrations (schema + Timescale hypertable) up to head."""
+    from alembic import command
+    from alembic.config import Config
+
+    command.upgrade(Config(str(Path(__file__).parent / "alembic.ini")), "head")
 
 
 def get_session():
@@ -23,10 +29,6 @@ def get_session():
 
 
 SessionDep = Annotated[Session, Depends(get_session)]
-
-@event.listens_for(engine, "connect")
-def _enable_foreign_keys(dbapi_connection, _):
-    dbapi_connection.execute("PRAGMA foreign_keys=ON")
 
 
 def add_server_db(server: Server, session: SessionDep):
