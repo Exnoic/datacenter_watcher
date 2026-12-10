@@ -61,8 +61,6 @@ def seed_sensors(session: Session):
             "ip": ip,
             "location": info.get("location", ""),
             "rack": rack,
-            "serial": info.get("serial", ""),
-            "firmware": info.get("firmware", ""),
             "zone": zone,
             "position": zone,
         }
