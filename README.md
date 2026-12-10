@@ -94,3 +94,34 @@ Persisting faults do not keep it fast.
 
 `benchmarks/poll_benchmark.py` runs the poller against the mock BMCs
 (200 servers: about 7.3 polls/s, vs about 33 before this change).
+
+## Real BMCs (Dell iDRAC 9/10, HPE iLO 5/6)
+
+The poller does not assume resource ids. It walks ServiceRoot -> Systems ->
+`Links.Chassis` -> `Thermal`/`Power`, or `ThermalSubsystem`/`PowerSubsystem`
+when that is all the BMC offers (iDRAC 10, newer iLO 6), so `System.Embedded.1`
+(iDRAC) and `1` (iLO) both work. The layout is discovered once per server and
+rediscovered if a resource goes missing (e.g. after a firmware update).
+
+- **Addresses:** a server's `ip` may be `host`, `host:port` or `https://host`.
+  Bare addresses use `BMC_SCHEME` (default `http`; use `https` for real BMCs).
+- **TLS:** BMCs ship self-signed certificates, so certificates are not verified
+  unless `BMC_CA_FILE` points to a CA bundle.
+- **Auth:** one Redfish session (`X-Auth-Token`) per poll, logged out after, so
+  BMCs with a small session limit are not exhausted. Falls back to basic auth
+  if the BMC refuses to create a session. Use a read-only BMC account.
+- **Quirks handled:** iLO fans are reported in percent without thresholds (a
+  fan is faulty at 0 % or when the BMC marks it Critical); empty fan slots
+  (`State: Absent`) are ignored; health uses `HealthRollup` with `Health` as
+  fallback; `$expand` is used for collections when the BMC advertises it.
+- **Slow BMCs:** raise `BMC_TIMEOUT` (default 10 s); iDRAC can take seconds
+  per request.
+
+Try the flavoured mocks with
+`python3 mockup_servers/redfish_mockup.py --profile mixed` (or `idrac9`,
+`idrac10`, `ilo5`, `ilo6`). They use the real ids, schemas and fan units, but
+are still unauthenticated unless `--auth user:pass` is given. They are plain
+HTTP; set `BMC_SCHEME=http`.
+
+Not verified against physical hardware: the profiles are built from vendor and
+DMTF documentation, so expect small differences on real firmware.

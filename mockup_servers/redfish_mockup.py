@@ -54,6 +54,35 @@ CPU_MODELS = [
     "Mock EPYC 9354 32-Core",
 ]
 
+# BMC flavours. "generic" is the original mock. The others imitate the resource
+# layout of real BMCs so the client can be tested against their conventions:
+#   ids       canonical mock path ids are rewritten to these (iDRAC uses
+#             System.Embedded.1, iLO uses 1)
+#   legacy    expose Chassis/Thermal and Chassis/Power
+#   subsystem expose ThermalSubsystem / PowerSubsystem (newer schema); with
+#             legacy=False this is all the BMC has (iDRAC 10 style)
+#   fan_percent  fans are reported in percent, without thresholds (iLO style)
+PROFILES = {
+    "generic": dict(),
+    "idrac9": dict(vendor="Dell", manufacturer="Dell Inc.", model="PowerEdge R650",
+                   bmc_model="Integrated Dell Remote Access Controller",
+                   oem="Dell", system_id="System.Embedded.1",
+                   chassis_id="System.Embedded.1", manager_id="iDRAC.Embedded.1",
+                   legacy=True, subsystem=False, fan_percent=False),
+    "idrac10": dict(vendor="Dell", manufacturer="Dell Inc.", model="PowerEdge R770",
+                    bmc_model="Integrated Dell Remote Access Controller",
+                    oem="Dell", system_id="System.Embedded.1",
+                    chassis_id="System.Embedded.1", manager_id="iDRAC.Embedded.1",
+                    legacy=False, subsystem=True, fan_percent=False),
+    "ilo5": dict(vendor="HPE", manufacturer="HPE", model="ProLiant DL360 Gen10",
+                 bmc_model="iLO 5", oem="Hpe", system_id="1", chassis_id="1",
+                 manager_id="1", legacy=True, subsystem=False, fan_percent=True),
+    "ilo6": dict(vendor="HPE", manufacturer="HPE", model="ProLiant DL380 Gen11",
+                 bmc_model="iLO 6", oem="Hpe", system_id="1", chassis_id="1",
+                 manager_id="1", legacy=True, subsystem=True, fan_percent=True),
+}
+PROFILE_CYCLE = ["idrac9", "ilo5", "idrac10", "ilo6"]
+
 # Personality -> tweaks applied on top of the randomly generated profile.
 #   error_mult : multiplier on the base error rate
 #   heat       : degrees added to CPU / exhaust baseline temperatures
@@ -251,7 +280,7 @@ def worst_health(healths):
 
 class MockServer:
     def __init__(self, index, host, port, base_error_rate, seed, timeout_seconds,
-                 require_auth, quiet):
+                 require_auth, quiet, profile="generic"):
         self.index = index
         self.host = host
         self.port = port
@@ -270,6 +299,22 @@ class MockServer:
         self.manufacturer = vendor
         self.model = model
         self.bmc_model = bmc
+        self.profile_name = profile
+        self.profile = PROFILES[profile]
+        self.legacy = self.profile.get("legacy", True)
+        self.subsystem = self.profile.get("subsystem", False)
+        self.fan_percent = self.profile.get("fan_percent", False)
+        if self.profile:
+            self.manufacturer = self.profile["manufacturer"]
+            self.model = self.profile["model"]
+            self.bmc_model = self.profile["bmc_model"]
+        self.system_id = self.profile.get("system_id", "1")
+        self.chassis_id = self.profile.get("chassis_id", "1")
+        self.manager_id = self.profile.get("manager_id", "1")
+        # Mock internals use canonical ids; the HTTP layer maps them to these.
+        self.aliases = [("/redfish/v1/Systems/1", "/redfish/v1/Systems/" + self.system_id),
+                        ("/redfish/v1/Chassis/1", "/redfish/v1/Chassis/" + self.chassis_id),
+                        ("/redfish/v1/Managers/1", "/redfish/v1/Managers/" + self.manager_id)]
         self.name = "mock-srv-%02d" % (index + 1)
         self.serial = "MCK%07d" % prng.randint(0, 9_999_999)
         self.uuid = str(uuid.UUID(int=prng.getrandbits(128)))
@@ -408,6 +453,25 @@ class MockServer:
         return worst_health(s.state_health()[1] for s in self.sensors
                             if kinds is None or s.kind in kinds)
 
+    def outward(self, text):
+        """Canonical ids -> this profile's ids, in an outgoing body."""
+        for canon, actual in self.aliases:
+            if canon != actual:
+                text = text.replace(canon, actual)
+        return text
+
+    def inward(self, path):
+        """This profile's ids -> canonical ids, in an incoming path. The
+        canonical id itself does not exist on profiles that renamed it."""
+        for canon, actual in self.aliases:
+            if canon == actual:
+                continue
+            if path == actual or path.startswith(actual + "/"):
+                return canon + path[len(actual):]
+            if path == canon or path.startswith(canon + "/"):
+                return "/redfish/v1/NoSuchResource"
+        return path
+
     def log(self, msg):
         if not self.quiet:
             print("[%s :%d] %s" % (self.name, self.port, msg), flush=True)
@@ -429,6 +493,8 @@ class MockServer:
             "Managers": {"@odata.id": "/redfish/v1/Managers"},
             "SessionService": {"@odata.id": "/redfish/v1/SessionService"},
             "Links": {"Sessions": {"@odata.id": "/redfish/v1/SessionService/Sessions"}},
+            **({"Oem": {self.profile["oem"]: {"@odata.type": "#%s.v1_0_0.%sServiceExt" % (
+                self.profile["oem"], self.profile["oem"])}}} if self.profile else {}),
         }
 
     @staticmethod
@@ -445,7 +511,7 @@ class MockServer:
         return {
             "@odata.id": "/redfish/v1/Systems/1",
             "@odata.type": "#ComputerSystem.v1_20_0.ComputerSystem",
-            "Id": "1",
+            "Id": self.system_id,
             "Name": self.name,
             "HostName": self.name,
             "SystemType": "Physical",
@@ -474,7 +540,7 @@ class MockServer:
         return {
             "@odata.id": "/redfish/v1/Chassis/1",
             "@odata.type": "#Chassis.v1_23_0.Chassis",
-            "Id": "1",
+            "Id": self.chassis_id,
             "Name": "%s Chassis" % self.name,
             "ChassisType": "RackMount",
             "Manufacturer": self.manufacturer,
@@ -483,8 +549,11 @@ class MockServer:
             "PowerState": self.power_state,
             "Status": {"State": "Enabled", "Health": self.health_rollup(),
                        "HealthRollup": self.health_rollup()},
-            "Thermal": {"@odata.id": "/redfish/v1/Chassis/1/Thermal"},
-            "Power": {"@odata.id": "/redfish/v1/Chassis/1/Power"},
+            **({"Thermal": {"@odata.id": "/redfish/v1/Chassis/1/Thermal"},
+                "Power": {"@odata.id": "/redfish/v1/Chassis/1/Power"}} if self.legacy else {}),
+            **({"ThermalSubsystem": {"@odata.id": "/redfish/v1/Chassis/1/ThermalSubsystem"},
+                "PowerSubsystem": {"@odata.id": "/redfish/v1/Chassis/1/PowerSubsystem"}}
+               if self.subsystem else {}),
             "Sensors": {"@odata.id": "/redfish/v1/Chassis/1/Sensors"},
             "Links": {"ComputerSystems": [{"@odata.id": "/redfish/v1/Systems/1"}],
                       "ManagedBy": [{"@odata.id": "/redfish/v1/Managers/1"}]},
@@ -515,6 +584,70 @@ class MockServer:
             "Status": {"State": "Enabled", "Health": "Critical" if lost else "OK"},
         }
 
+    @staticmethod
+    def fan_pct(s):
+        return None if s.value is None else min(100, round(s.value / 150))
+
+    def fan_reading(self, s):
+        return self.fan_pct(s) if self.fan_percent else s.value
+
+    # -- newer schema: ThermalSubsystem / PowerSubsystem ---------------------
+
+    def thermal_subsystem(self):
+        base = "/redfish/v1/Chassis/1/ThermalSubsystem"
+        lost = self.fan_redundancy()["Status"]["Health"]
+        return {
+            "@odata.id": base, "@odata.type": "#ThermalSubsystem.v1_3_0.ThermalSubsystem",
+            "Id": "ThermalSubsystem", "Name": "Thermal Subsystem",
+            "Status": {"State": "Enabled", "HealthRollup": self.health_rollup({"temp", "fan"})},
+            "Fans": {"@odata.id": base + "/Fans"},
+            "ThermalMetrics": {"@odata.id": base + "/ThermalMetrics"},
+            "FanRedundancy": [{"MinNumNeeded": max(1, self.fan_count - 1),
+                               "RedundancyType": "NPlusM",
+                               "Status": {"State": "Enabled", "Health": lost}}],
+        }
+
+    def fan_resource(self, s):
+        return {
+            "@odata.id": "/redfish/v1/Chassis/1/ThermalSubsystem/Fans/%s" % s.id,
+            "@odata.type": "#Fan.v1_4_0.Fan", "Id": s.id, "Name": s.name,
+            "PhysicalContext": "Chassis",
+            "SpeedPercent": {"Reading": self.fan_pct(s), "SpeedRPM": s.value,
+                             "DataSourceUri": "/redfish/v1/Chassis/1/Sensors/%s" % s.id},
+            "Status": s.status(),
+        }
+
+    def thermal_metrics(self):
+        return {
+            "@odata.id": "/redfish/v1/Chassis/1/ThermalSubsystem/ThermalMetrics",
+            "@odata.type": "#ThermalMetrics.v1_0_1.ThermalMetrics",
+            "Id": "ThermalMetrics", "Name": "Thermal Metrics",
+            "TemperatureReadingsCelsius": [
+                {"DeviceName": s.name, "Reading": s.value,
+                 "DataSourceUri": "/redfish/v1/Chassis/1/Sensors/%s" % s.id}
+                for s in self.of_kind("temp")],
+        }
+
+    def power_subsystem(self):
+        base = "/redfish/v1/Chassis/1/PowerSubsystem"
+        return {
+            "@odata.id": base, "@odata.type": "#PowerSubsystem.v1_1_1.PowerSubsystem",
+            "Id": "PowerSubsystem", "Name": "Power Subsystem",
+            "Status": {"State": "Enabled", "HealthRollup": self.health_rollup({"power"})},
+            "PowerSupplies": {"@odata.id": base + "/PowerSupplies"},
+            "PowerSupplyRedundancy": [{
+                "MinNumNeeded": 1, "RedundancyType": "Failover",
+                "Status": self.psu_redundancy()["Status"]}],
+        }
+
+    def psu_resource(self, n):
+        psu = next(p for p in self.power()["PowerSupplies"] if p["Name"] == "PSU%d" % n)
+        return {
+            "@odata.id": "/redfish/v1/Chassis/1/PowerSubsystem/PowerSupplies/%d" % n,
+            "@odata.type": "#PowerSupply.v1_5_0.PowerSupply", "Id": str(n),
+            "Name": psu["Name"], "Status": psu["Status"],
+        }
+
     def thermal(self):
         temps = []
         for i, s in enumerate(self.of_kind("temp")):
@@ -535,14 +668,14 @@ class MockServer:
             })
         fans = []
         for i, s in enumerate(self.of_kind("fan")):
-            t = s.thresholds
+            t = {} if self.fan_percent else s.thresholds
             fans.append({
                 "@odata.id": "/redfish/v1/Chassis/1/Thermal#/Fans/%d" % i,
                 "MemberId": str(i),
                 "Name": s.name,
                 "SensorNumber": s.number,
-                "Reading": s.value,
-                "ReadingUnits": "RPM",
+                "Reading": self.fan_reading(s),
+                "ReadingUnits": "Percent" if self.fan_percent else "RPM",
                 "LowerThresholdNonCritical": t.get("LowerCaution"),
                 "LowerThresholdCritical": t.get("LowerCritical"),
                 "LowerThresholdFatal": t.get("LowerFatal"),
@@ -645,7 +778,7 @@ class MockServer:
         return {
             "@odata.id": "/redfish/v1/Managers/1",
             "@odata.type": "#Manager.v1_17_0.Manager",
-            "Id": "1",
+            "Id": self.manager_id,
             "Name": "%s BMC" % self.name,
             "ManagerType": "BMC",
             "Model": self.bmc_model,
@@ -666,6 +799,7 @@ class MockServer:
             "error_rate": self.error_rate,
             "manufacturer": self.manufacturer,
             "model": self.model,
+            "profile": self.profile_name,
             "serial": self.serial,
             "cpus": self.cpu_count,
             "fans": self.fan_count,
@@ -710,7 +844,7 @@ def make_handler(mock):
         # -- helpers --------------------------------------------------------
 
         def send_json(self, status, body, extra_headers=None):
-            data = json.dumps(body, indent=2).encode()
+            data = mock.outward(json.dumps(body, indent=2)).encode()
             self.send_response(status)
             self.send_header("Content-Type", "application/json; charset=utf-8")
             self.send_header("OData-Version", "4.0")
@@ -841,6 +975,30 @@ def make_handler(mock):
                     "Session Collection",
                     ["/redfish/v1/SessionService/Sessions/%s" % sid for sid in m.sessions]),
             }
+            if not m.legacy:
+                routes.pop("/redfish/v1/Chassis/1/Thermal")
+                routes.pop("/redfish/v1/Chassis/1/Power")
+            if m.subsystem:
+                c = "/redfish/v1/Chassis/1/"
+                routes.update({
+                    c + "ThermalSubsystem": m.thermal_subsystem,
+                    c + "ThermalSubsystem/ThermalMetrics": m.thermal_metrics,
+                    c + "ThermalSubsystem/Fans": lambda: m.collection(
+                        c + "ThermalSubsystem/Fans", "#FanCollection.FanCollection", "Fans",
+                        [c + "ThermalSubsystem/Fans/%s" % f.id for f in m.of_kind("fan")]),
+                    c + "PowerSubsystem": m.power_subsystem,
+                    c + "PowerSubsystem/PowerSupplies": lambda: m.collection(
+                        c + "PowerSubsystem/PowerSupplies",
+                        "#PowerSupplyCollection.PowerSupplyCollection", "Power Supplies",
+                        [c + "PowerSubsystem/PowerSupplies/%d" % n
+                         for n in range(1, m.psu_count + 1)]),
+                })
+                fm = re.fullmatch(c + r"ThermalSubsystem/Fans/([^/]+)", path)
+                if fm and m.sensor(fm.group(1)):
+                    return 200, m.fan_resource(m.sensor(fm.group(1)))
+                pm = re.fullmatch(c + r"PowerSubsystem/PowerSupplies/(\d+)", path)
+                if pm and 1 <= int(pm.group(1)) <= m.psu_count:
+                    return 200, m.psu_resource(int(pm.group(1)))
             if path in routes:
                 return 200, routes[path]()
             sm = re.fullmatch(r"/redfish/v1/Chassis/1/Sensors/([^/]+)", path)
@@ -850,7 +1008,7 @@ def make_handler(mock):
                                       "Base.1.16.ResourceNotFound")
 
         def do_GET(self):
-            path = urlparse(self.path).path.rstrip("/") or "/"
+            path = mock.inward(urlparse(self.path).path.rstrip("/") or "/")
             with mock.lock:
                 mock.stats["requests"] += 1
             if path == "/mockup":
@@ -870,7 +1028,7 @@ def make_handler(mock):
             self.send_json(status, body)
 
         def do_POST(self):
-            path = urlparse(self.path).path.rstrip("/")
+            path = mock.inward(urlparse(self.path).path.rstrip("/"))
             with mock.lock:
                 mock.stats["requests"] += 1
             body = self.read_body()
@@ -957,6 +1115,9 @@ def main():
                     help="seed for server profiles (identities stay stable across runs)")
     ap.add_argument("--auth", metavar="USER:PASS",
                     help="require Basic auth / session token with these credentials")
+    ap.add_argument("--profile", choices=[*PROFILES, "mixed"], default="generic",
+                    help="BMC flavour: generic (default), idrac9, idrac10, ilo5, ilo6, or "
+                         "mixed (cycles through the four real ones)")
     ap.add_argument("--quiet", action="store_true", help="don't log every request")
     ap.add_argument("--sensors", type=int, default=6,
                     help="standalone (non-Redfish) temperature sensors to start (default 6, 0 = none)")
@@ -971,7 +1132,9 @@ def main():
     for i in range(args.count):
         port = args.base_port + i
         mock = MockServer(i, args.host, port, args.error_rate, args.seed,
-                          args.timeout_seconds, require_auth, args.quiet)
+                          args.timeout_seconds, require_auth, args.quiet,
+                          profile=(PROFILE_CYCLE[i % len(PROFILE_CYCLE)]
+                                   if args.profile == "mixed" else args.profile))
         httpd = ThreadingHTTPServer((args.host, port), make_handler(mock))
         httpd.daemon_threads = True
         threading.Thread(target=httpd.serve_forever, daemon=True).start()
