@@ -31,6 +31,19 @@ Hardware differs per server: vendor, CPU count, fans, PSUs, GPU, serial and UUID
 - `/redfish/v1/Chassis/1/Sensors` and `/Sensors/{id}`: the newer Sensor schema
 - `POST /redfish/v1/Systems/1/Actions/ComputerSystem.Reset` with `{"ResetType": "ForceOff"}` or `"On"`. When a server is off, its temperatures fall toward ambient and its fans and power drop toward 0.
 
+## Configuration API (iDRAC / iLO profiles only)
+
+With `--profile idrac9|idrac10|ilo5|ilo6` (or `mixed`) a server also accepts writes. State is kept in memory and lost on restart. Write requests need an Administrator (Dell) or an account with `UserConfigPriv` / `iLOConfigPriv` (HPE), otherwise 403. Credentials come from `--auth` and then follow the account store: change the password through the API and the old one stops working. Failed writes are atomic. `If-Match` is optional; a stale value gives 412. `GET` returns an `ETag` (strong on Dell, weak `W/` on HPE). Errors use the vendor envelope (Dell `Base.1.12.GeneralError`, HPE `iLO.0.10.ExtendedInfo`). Success is `200` with a `Success` message (HPE wraps it in `error`, like the real iLO).
+
+| What | Dell iDRAC 9 / 10 (`<m>` = `iDRAC.Embedded.1`) | HPE iLO 5 / 6 |
+|------|-----------------------------------------------|---------------|
+| Accounts | `GET/PATCH /Managers/<m>/Accounts/{1..16}`: 16 fixed slots, 1 is anonymous (read-only), no POST/DELETE. Clear a slot with `UserName: ""`. Fields `UserName, Password, RoleId, Enabled, Locked`. | `GET/POST /AccountService/Accounts`, `PATCH/DELETE .../{id}` (max 12). `UserName, Password, RoleId, Oem.Hpe.LoginName, Oem.Hpe.Privileges.*`. |
+| Roles | `/Managers/<m>/Roles/{Administrator,Operator,ReadOnly}` | `/AccountService/Roles/...` (+ `OemPrivileges`) |
+| AD groups | `PATCH /Managers/<m>/Attributes` with `ActiveDirectory.1.*`, `UserDomain.1.Name`, `ADGroup.{1..5}.{Name,Domain,Privilege}`. Privilege is a bitmask string (Administrator `511`, Operator `499`, ReadOnly `1`). iDRAC10 also takes `PATCH /AccountService` `ActiveDirectory.{ServiceEnabled,ServiceAddresses,RemoteRoleMapping}`; on iDRAC9 that is read-only. Both views share state. | `PATCH /AccountService` `ActiveDirectory` / `LDAP` `{ServiceEnabled, ServiceAddresses, Authentication, RemoteRoleMapping:[{RemoteGroup, LocalRole}]}`, max 6 mappings, one directory at a time. A `host:port` address sets the read-only `Oem.Hpe.DirectorySettings.LdapServerPort`. |
+| Network | `GET /Managers/<m>/EthernetInterfaces/NIC.1`. iDRAC9: write `IPv4.1.{DHCPEnable,Address,Netmask,Gateway,DNS1,DNS2}` through Attributes (static values with DHCP on give `The feature DHCP is enabled.`; `DHCPv4` on the standard resource is rejected as unknown). iDRAC10: the standard resource is writable too. | `GET/PATCH /Managers/1/EthernetInterfaces/1` with `DHCPv4.DHCPEnabled`, `IPv4StaticAddresses:[{Address, SubnetMask, Gateway}]`, `StaticNameServers`. |
+
+Netmasks must be contiguous and the gateway must sit inside the subnet. Not simulated: the BMC network restart after an IP change (the mock keeps listening on its port), account lockout, LDAP/Kerberos certificates, per-directory-group privilege tuning, task resources. Group, role and account names in the vendor columns come from public HPE and Dell Redfish docs and community reports, not from a real device.
+
 ## Random failures
 
 Each request has a chance (`--error-rate`, scaled per server) of failing with one of these:
