@@ -32,6 +32,7 @@ from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse
 
+import bmc_config
 import scenarios
 import temp_sensors
 
@@ -62,6 +63,9 @@ CPU_MODELS = [
 #   subsystem expose ThermalSubsystem / PowerSubsystem (newer schema); with
 #             legacy=False this is all the BMC has (iDRAC 10 style)
 #   fan_percent  fans are reported in percent, without thresholds (iLO style)
+# Profiles that also expose the writable account / directory / network API.
+CONFIGURABLE_PROFILES = ("idrac9", "idrac10", "ilo5", "ilo6")
+
 PROFILES = {
     "generic": dict(),
     "idrac9": dict(vendor="Dell", manufacturer="Dell Inc.", model="PowerEdge R650",
@@ -330,6 +334,9 @@ class MockServer:
         self.power_state = "On"
         self.boot_time = time.time()
         self.sessions = {}
+        self.session_users = {}   # token -> user name, for privilege checks
+        self.config = (bmc_config.BmcConfig(profile, index, require_auth)
+                       if profile in CONFIGURABLE_PROFILES else None)
         self.stats = {"requests": 0, "errors_injected": 0, "by_kind": {}}
 
         self.ambient = prng.uniform(18, 28)
@@ -492,6 +499,7 @@ class MockServer:
             "Chassis": {"@odata.id": "/redfish/v1/Chassis"},
             "Managers": {"@odata.id": "/redfish/v1/Managers"},
             "SessionService": {"@odata.id": "/redfish/v1/SessionService"},
+            **({"AccountService": {"@odata.id": "/redfish/v1/AccountService"}} if self.config else {}),
             "Links": {"Sessions": {"@odata.id": "/redfish/v1/SessionService/Sessions"}},
             **({"Oem": {self.profile["oem"]: {"@odata.type": "#%s.v1_0_0.%sServiceExt" % (
                 self.profile["oem"], self.profile["oem"])}}} if self.profile else {}),
@@ -789,6 +797,8 @@ class MockServer:
             "Status": {"State": "Enabled", "Health": "OK"},
             "Links": {"ManagerForServers": [{"@odata.id": "/redfish/v1/Systems/1"}],
                       "ManagerForChassis": [{"@odata.id": "/redfish/v1/Chassis/1"}]},
+            **({"EthernetInterfaces": {"@odata.id": "/redfish/v1/Managers/1/EthernetInterfaces"}}
+               if self.config else {}),
         }
 
     def mockup_info(self):
@@ -864,6 +874,11 @@ def make_handler(mock):
             except ValueError:
                 return None
 
+        def credentials_ok(self, user, pw):
+            if mock.config:   # accounts can be changed through the config API
+                return mock.config.verify(user, pw) is not None
+            return (user, pw) == mock.require_auth
+
         def authorized(self):
             if not mock.require_auth:
                 return True
@@ -876,8 +891,42 @@ def make_handler(mock):
                     user, _, pw = base64.b64decode(auth[6:]).decode().partition(":")
                 except Exception:
                     return False
-                return (user, pw) == mock.require_auth
+                return self.credentials_ok(user, pw)
             return False
+
+        def actor(self):
+            """User name behind the request, or None when the server runs open."""
+            if not mock.require_auth:
+                return None
+            token = self.headers.get("X-Auth-Token")
+            if token:
+                return mock.session_users.get(token)
+            auth = self.headers.get("Authorization", "")
+            if not auth.startswith("Basic "):
+                return None
+            try:
+                return base64.b64decode(auth[6:]).decode().partition(":")[0]
+            except Exception:
+                return None
+
+        def config_request(self, method, path, body=None):
+            """Run a request through the iDRAC/iLO config surface.
+
+            Returns True if it answered (so the caller stops)."""
+            if not mock.config:
+                return False
+            with mock.lock:
+                res = mock.config.handle(method, path, body, self.headers, self.actor())
+                revoked = mock.config.take_revoked()
+                for token in [t for t, u in mock.session_users.items() if u in revoked]:
+                    del mock.session_users[token]
+                    for sid in [k for k, v in mock.sessions.items() if v == token]:
+                        del mock.sessions[sid]
+            if res is None:
+                return False
+            status, out, headers = res
+            self.send_json(status, out, headers)
+            return True
 
         def inject_error(self, path):
             """Returns True if an error response was sent (request is finished)."""
@@ -1022,6 +1071,8 @@ def make_handler(mock):
                 return self.send_json(401, redfish_error(401, "Authentication required.",
                                                          "Base.1.16.NoValidSession"),
                                       {"WWW-Authenticate": 'Basic realm="Redfish"'})
+            if self.config_request("GET", path):
+                return
             mock.sample_all()
             with mock.lock:
                 status, body = self.route_get(path)
@@ -1048,11 +1099,12 @@ def make_handler(mock):
 
             if path == "/redfish/v1/SessionService/Sessions":
                 user, pw = body.get("UserName"), body.get("Password")
-                if mock.require_auth and (user, pw) != mock.require_auth:
+                if mock.require_auth and not self.credentials_ok(user, pw):
                     return self.send_json(401, redfish_error(401, "Invalid credentials.",
                                                              "Base.1.16.NoValidSession"))
                 sid, token = uuid.uuid4().hex[:12], uuid.uuid4().hex
                 mock.sessions[sid] = token
+                mock.session_users[token] = user
                 loc = "/redfish/v1/SessionService/Sessions/%s" % sid
                 return self.send_json(201, {
                     "@odata.id": loc, "@odata.type": "#Session.v1_6_0.Session",
@@ -1062,6 +1114,9 @@ def make_handler(mock):
             if not self.authorized():
                 return self.send_json(401, redfish_error(401, "Authentication required.",
                                                          "Base.1.16.NoValidSession"))
+
+            if self.config_request("POST", path, body):
+                return
 
             if path == "/redfish/v1/Systems/1/Actions/ComputerSystem.Reset":
                 rt = body.get("ResetType")
@@ -1082,14 +1137,41 @@ def make_handler(mock):
             self.send_json(405, redfish_error(405, "POST not allowed on %s." % path,
                                               "Base.1.16.ActionNotSupported", "Warning"))
 
+        def do_PATCH(self):
+            path = mock.inward(urlparse(self.path).path.rstrip("/"))
+            with mock.lock:
+                mock.stats["requests"] += 1
+            body = self.read_body()
+            if body is None:
+                return self.send_json(400, redfish_error(400, "Malformed JSON body.",
+                                                         "Base.1.16.MalformedJSON"))
+            if self.inject_error(path):
+                return
+            if not self.authorized():
+                return self.send_json(401, redfish_error(401, "Authentication required.",
+                                                         "Base.1.16.NoValidSession"))
+            if self.config_request("PATCH", path, body):
+                return
+            self.send_json(405, redfish_error(405, "PATCH not allowed on %s." % path,
+                                              "Base.1.16.ActionNotSupported", "Warning"),
+                           {"Allow": "GET"})
+
         def do_DELETE(self):
-            path = urlparse(self.path).path.rstrip("/")
+            path = mock.inward(urlparse(self.path).path.rstrip("/"))
             m = re.fullmatch(r"/redfish/v1/SessionService/Sessions/([^/]+)", path)
             if m and m.group(1) in mock.sessions:
+                mock.session_users.pop(mock.sessions[m.group(1)], None)
                 del mock.sessions[m.group(1)]
                 self.send_response(204)
                 self.send_header("Content-Length", "0")
                 self.end_headers()
+                return
+            if self.inject_error(path):
+                return
+            if not self.authorized():
+                return self.send_json(401, redfish_error(401, "Authentication required.",
+                                                         "Base.1.16.NoValidSession"))
+            if self.config_request("DELETE", path):
                 return
             self.send_json(404, redfish_error(404, "The resource %s was not found." % path,
                                               "Base.1.16.ResourceNotFound"))
