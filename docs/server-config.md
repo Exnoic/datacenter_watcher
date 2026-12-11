@@ -1,0 +1,37 @@
+# Server configuration API
+
+Push AD group role mappings and a static management IP to iDRAC / iLO BMCs.
+
+## Setup
+
+BMC passwords must be sent to the BMC, so they are **encrypted** (Fernet), not one-way hashed.
+Set a key before using the credential store; without it, storing or loading a credential fails (503):
+
+    export CREDENTIAL_KEY=$(python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())")
+
+Losing the key makes stored passwords unreadable. Run `alembic upgrade head` (done on startup).
+
+## Endpoints (all under `/api`)
+
+| Method + path | Purpose |
+|---|---|
+| `GET/POST /credentials`, `PUT/DELETE /credentials/{id}` | `{name, username, password}`; the password is write-only and never returned |
+| `POST /credentials/generate-password` | `{length?: 12-39 (default 20), symbols?: true}` -> `{password}` (NIST SP 800-63B style: CSPRNG, long, no composition traps; 20 fits iDRAC9, iLO allows 39) |
+| `GET/POST /ad-templates`, `PUT/DELETE /ad-templates/{id}` | `{name, groups: [{name, role}]}`, role = `Administrator` / `Operator` / `ReadOnly` |
+| `POST /config-jobs` | `{server_serials[], credential: {credential_id} or {username, password}, ad_groups? or ad_template_id?, network?: {ip, netmask, gateway}}` -> 202 `{jobs: [Job]}`, one job per server. `network` needs exactly one server |
+| `GET /config-jobs`, `GET /config-jobs/{id}` | `Job = {id, server_serial, status: queued/running/succeeded/failed, steps: [{name, status: pending/running/succeeded/failed, error}], error, created_at, started_at, finished_at}` |
+
+Steps: `connect`, `access_groups` (if groups given), `network` + `verify` (if network given).
+
+## Behaviour
+
+* Exactly 10 worker threads; further jobs wait in a FIFO queue and start as workers free up.
+* A server with a queued/running job cannot get another (409).
+* Job passwords live in memory only. A restart fails queued/running jobs ("Interrupted by a restart").
+* IP change: after the PATCH the old address goes dark, so `verify` logs in at the new address
+  (same port/scheme) and checks the reported ip/netmask/gateway. Only after that does the `server.ip` row change.
+  If verification fails the job fails and `server.ip` keeps the old value, so check the BMC console.
+* Only group->role mappings are written. Directory settings (domain controllers, enabling AD) are not touched.
+* Vendor paths: Dell `Managers/<id>/Attributes` (`ADGroup.N.*`, `IPv4.1.*` on iDRAC9, standard
+  EthernetInterface on iDRAC10); HPE `AccountService.ActiveDirectory.RemoteRoleMapping` (max 6) and
+  `EthernetInterfaces/1`. Dell allows 5 groups.

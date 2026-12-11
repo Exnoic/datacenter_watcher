@@ -278,12 +278,13 @@ def normalize_redundancy(groups: Any, default_name: str) -> list[dict[str, Any]]
 # -- connection and public API --------------------------------------------------
 
 
-def _client(server_ip: str):
+def _client(server_ip: str, username: str | None = None, password: str | None = None):
+    """Log in to a BMC; credentials default to BMC_USER/BMC_PASSWORD (the poller's)."""
     try:
         client = redfish.redfish_client(
             base_url=base_url(server_ip),
-            username=BMC_USER,
-            password=BMC_PASSWORD,
+            username=BMC_USER if username is None else username,
+            password=BMC_PASSWORD if password is None else password,
             default_prefix=ROOT,
             cafile=BMC_CA_FILE,
             timeout=BMC_TIMEOUT,

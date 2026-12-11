@@ -1,0 +1,347 @@
+import threading
+import time
+
+import pytest
+from cryptography.fernet import Fernet
+from fastapi.testclient import TestClient
+from sqlmodel import Session, SQLModel, create_engine, select
+
+import config_jobs
+import db
+import main
+import redfish_api
+import secrets_store
+from bmc_config import BmcConfig, ConfigError, Network, validate_network, with_port
+from models import ConfigJob, Credential, Server
+from passwordgen import SYMBOLS, generate_password
+from tests.fake_bmc import FakeBmc, serve
+
+
+@pytest.fixture(autouse=True)
+def key(monkeypatch):
+    monkeypatch.setenv("CREDENTIAL_KEY", Fernet.generate_key().decode())
+    monkeypatch.setattr(redfish_api, "BMC_AUTH", "basic")
+    monkeypatch.setattr(redfish_api, "BMC_TIMEOUT", 2.0)
+    monkeypatch.setattr(config_jobs, "VERIFY_TIMEOUT", 4.0)
+
+
+@pytest.fixture
+def env(monkeypatch, tmp_path):
+    eng = create_engine(f"sqlite:///{tmp_path / 't.db'}")  # file db: workers need own connections
+    SQLModel.metadata.create_all(eng)
+    monkeypatch.setattr(db, "engine", eng)
+
+    def override():
+        with Session(eng) as s:
+            yield s
+
+    main.app.dependency_overrides[db.get_session] = override
+    config_jobs.start()
+    yield eng, TestClient(main.app)
+    config_jobs.stop(wait=True)
+    main.app.dependency_overrides.clear()
+
+
+def add_server(eng, serial: str, ip: str, pos: int = 0):
+    with Session(eng) as s:
+        s.add(Server(serial_number=serial, name=serial, ip=ip, model="m", health="OK",
+                     bios_version="1", manufacturer="x", power_state="On",
+                     processor_model="p", memory="1", rack=1, position=pos))
+        s.commit()
+
+
+def wait_done(client, job_ids, timeout=15):
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        jobs = [client.get(f"/api/config-jobs/{j}").json() for j in job_ids]
+        if all(j["status"] in ("succeeded", "failed") for j in jobs):
+            return jobs
+        time.sleep(0.05)
+    raise AssertionError(f"jobs did not finish: {jobs}")
+
+
+GROUPS = [{"name": "DC-Admins", "role": "Administrator"}, {"name": "DC-Ops", "role": "Operator"}]
+
+
+# -- password generator / secrets -------------------------------------------------
+
+
+def test_generated_password_meets_policy():
+    for length in (12, 20, 39):
+        pw = generate_password(length)
+        assert len(pw) == length
+        assert any(c.islower() for c in pw) and any(c.isupper() for c in pw)
+        assert any(c.isdigit() for c in pw) and any(c in SYMBOLS for c in pw)
+    assert generate_password() != generate_password()
+    assert generate_password(20, symbols=False).isalnum()
+    for bad in (11, 40):
+        with pytest.raises(ValueError):
+            generate_password(bad)
+
+
+def test_encrypt_roundtrip_and_wrong_key(monkeypatch):
+    token = secrets_store.encrypt("hunter2")
+    assert "hunter2" not in token and secrets_store.decrypt(token) == "hunter2"
+    monkeypatch.setenv("CREDENTIAL_KEY", Fernet.generate_key().decode())
+    with pytest.raises(secrets_store.SecretsError):
+        secrets_store.decrypt(token)
+    monkeypatch.delenv("CREDENTIAL_KEY")
+    with pytest.raises(secrets_store.SecretsError):
+        secrets_store.encrypt("x")
+
+
+# -- credentials and templates API ---------------------------------------------------
+
+
+def test_credentials_never_expose_password(env):
+    eng, client = env
+    r = client.post("/api/credentials", json={"name": "lab", "username": "root", "password": "s3cret!"})
+    assert r.status_code == 201
+    assert "password" not in r.json() and "s3cret" not in r.text
+    assert "s3cret" not in client.get("/api/credentials").text
+    with Session(eng) as s:
+        row = s.exec(select(Credential)).one()
+        assert "s3cret" not in row.password_enc
+        assert secrets_store.decrypt(row.password_enc) == "s3cret!"
+    assert client.post("/api/credentials", json={"name": "lab", "username": "u", "password": "p"}).status_code == 409
+    cid = r.json()["id"]
+    assert client.put(f"/api/credentials/{cid}", json={"password": "new"}).status_code == 200
+    assert client.delete(f"/api/credentials/{cid}").status_code == 204
+    assert client.delete(f"/api/credentials/{cid}").status_code == 404
+
+
+def test_generate_password_endpoint(env):
+    _, client = env
+    assert len(client.post("/api/credentials/generate-password").json()["password"]) == 20
+    r = client.post("/api/credentials/generate-password", json={"length": 16})
+    assert len(r.json()["password"]) == 16
+    assert client.post("/api/credentials/generate-password", json={"length": 5}).status_code == 422
+
+
+def test_template_crud_and_validation(env):
+    _, client = env
+    r = client.post("/api/ad-templates", json={"name": "ops", "groups": GROUPS})
+    assert r.status_code == 201
+    tid = r.json()["id"]
+    assert client.post("/api/ad-templates", json={"name": "ops", "groups": []}).status_code == 409
+    bad_role = [{"name": "g", "role": "Root"}]
+    assert client.post("/api/ad-templates", json={"name": "x", "groups": bad_role}).status_code == 422
+    dup = [{"name": "G", "role": "Operator"}, {"name": "g", "role": "ReadOnly"}]
+    assert client.post("/api/ad-templates", json={"name": "x", "groups": dup}).status_code == 422
+    r = client.put(f"/api/ad-templates/{tid}", json={"name": "ops2", "groups": GROUPS[:1]})
+    assert r.json() == {"id": tid, "name": "ops2", "groups": GROUPS[:1]}
+    assert [t["name"] for t in client.get("/api/ad-templates").json()] == ["ops2"]
+    assert client.delete(f"/api/ad-templates/{tid}").status_code == 204
+    assert client.get("/api/ad-templates").json() == []
+
+
+# -- Redfish client ----------------------------------------------------------------------
+
+
+@pytest.fixture(params=["dell", "dell10", "hpe"])
+def fake(request):
+    bmc = FakeBmc(request.param)
+    httpd = serve(bmc)
+    yield bmc, f"127.0.0.1:{httpd.server_address[1]}"
+    httpd.shutdown()
+    httpd.server_close()
+
+
+def test_set_ad_groups_uses_vendor_path(fake):
+    bmc, addr = fake
+    c = BmcConfig(addr, "admin", "pw")
+    via = c.set_ad_groups(GROUPS)
+    c.close()
+    if bmc.flavour == "hpe":
+        assert via.startswith("AccountService")
+        with pytest.raises(ConfigError):  # iLO takes at most 6
+            BmcConfig(addr, "admin", "pw").set_ad_groups([{"name": f"g{i}", "role": "ReadOnly"} for i in range(7)])
+        assert bmc.mappings == [{"RemoteGroup": "DC-Admins", "LocalRole": "Administrator"},
+                                {"RemoteGroup": "DC-Ops", "LocalRole": "Operator"}]
+    else:
+        assert bmc.attributes["ADGroup.1.Name"] == "DC-Admins"
+        assert bmc.attributes["ADGroup.1.Privilege"] == "511"
+        assert bmc.attributes["ADGroup.2.Privilege"] == "499"
+        assert bmc.attributes["ADGroup.3.Name"] == ""
+
+
+def test_bad_password_is_auth_failure(fake):
+    from errors import AuthFailed
+    _, addr = fake
+    with pytest.raises(AuthFailed):
+        BmcConfig(addr, "admin", "wrong")
+
+
+@pytest.mark.parametrize("net", [
+    Network("10.0.0.5", "255.255.255.0", "10.0.1.1"),      # gateway outside subnet
+    Network("10.0.0.0", "255.255.255.0", "10.0.0.1"),      # network address
+    Network("10.0.0.255", "255.255.255.0", "10.0.0.1"),    # broadcast
+    Network("10.0.0.5", "255.0.255.0", "10.0.0.1"),        # non-contiguous mask
+    Network("10.0.0.5", "255.255.255.255", "10.0.0.5"),    # /32
+    Network("10.0.0.5", "255.255.255.0", "10.0.0.5"),      # gateway == ip
+    Network("nope", "255.255.255.0", "10.0.0.1"),
+])
+def test_invalid_networks_rejected(net):
+    with pytest.raises(ValueError):
+        validate_network(net)
+
+
+def test_valid_network_and_with_port():
+    validate_network(Network("10.0.0.5", "255.255.255.0", "10.0.0.1"))
+    assert with_port("10.0.0.9", "10.0.0.5:8443") == "10.0.0.9:8443"
+    assert with_port("10.0.0.9", "https://10.0.0.5") == "https://10.0.0.9"
+    assert with_port("10.0.0.9", "10.0.0.5") == "10.0.0.9"
+
+
+# -- jobs ------------------------------------------------------------------------------------
+
+
+def test_job_applies_groups_and_ip_then_updates_server(env, fake):
+    eng, client = env
+    bmc, addr = fake
+    add_server(eng, "S1", addr)
+    port = addr.split(":")[1]
+    r = client.post("/api/config-jobs", json={
+        "server_serials": ["S1"], "credential": {"username": "admin", "password": "pw"},
+        "ad_groups": GROUPS,
+        "network": {"ip": "127.0.0.2", "netmask": "255.255.255.0", "gateway": "127.0.0.254"},
+    })
+    assert r.status_code == 202
+    assert "pw" not in r.text
+    job = wait_done(client, [r.json()["jobs"][0]["id"]])[0]
+    assert job["status"] == "succeeded", job
+    assert [(s["name"], s["status"]) for s in job["steps"]] == [
+        ("connect", "succeeded"), ("access_groups", "succeeded"),
+        ("network", "succeeded"), ("verify", "succeeded")]
+    with Session(eng) as s:
+        assert s.get(Server, "S1").ip == f"127.0.0.2:{port}"
+        assert "pw" not in str(s.exec(select(ConfigJob)).one().model_dump())
+    assert bmc.ip == "127.0.0.2"
+    assert config_jobs._secrets == {}
+
+
+def test_unverified_ip_change_fails_and_keeps_old_ip(env, fake):
+    eng, client = env
+    bmc, addr = fake
+    bmc.fail_verify = True
+    add_server(eng, "S1", addr)
+    r = client.post("/api/config-jobs", json={
+        "server_serials": ["S1"], "credential": {"username": "admin", "password": "pw"},
+        "network": {"ip": "127.0.0.2", "netmask": "255.255.255.0", "gateway": "127.0.0.254"}})
+    job = wait_done(client, [r.json()["jobs"][0]["id"]])[0]
+    assert job["status"] == "failed" and "verify" in job["error"]
+    assert job["steps"][-1]["status"] == "failed"
+    with Session(eng) as s:
+        assert s.get(Server, "S1").ip == addr
+
+
+def test_failed_step_is_reported_and_stops_job(env, fake):
+    eng, client = env
+    bmc, addr = fake
+    add_server(eng, "S1", addr)
+    r = client.post("/api/config-jobs", json={
+        "server_serials": ["S1"], "credential": {"username": "admin", "password": "WRONG"},
+        "ad_groups": GROUPS})
+    job = wait_done(client, [r.json()["jobs"][0]["id"]])[0]
+    assert job["status"] == "failed" and job["error"].startswith("connect")
+    assert [s["status"] for s in job["steps"]] == ["failed", "pending"]
+    bmc.reject_patch = True
+    r = client.post("/api/config-jobs", json={
+        "server_serials": ["S1"], "credential": {"username": "admin", "password": "pw"},
+        "ad_groups": GROUPS})
+    job = wait_done(client, [r.json()["jobs"][0]["id"]])[0]
+    assert job["status"] == "failed" and job["steps"][1]["status"] == "failed"
+
+
+def test_stored_credential_and_template(env):
+    eng, client = env
+    bmc = FakeBmc("hpe")
+    httpd = serve(bmc)
+    try:
+        add_server(eng, "S1", f"127.0.0.1:{httpd.server_address[1]}")
+        cid = client.post("/api/credentials", json={"name": "c", "username": "admin", "password": "pw"}).json()["id"]
+        tid = client.post("/api/ad-templates", json={"name": "t", "groups": GROUPS}).json()["id"]
+        r = client.post("/api/config-jobs", json={
+            "server_serials": ["S1"], "credential": {"credential_id": cid}, "ad_template_id": tid})
+        assert wait_done(client, [r.json()["jobs"][0]["id"]])[0]["status"] == "succeeded"
+        assert len(bmc.mappings) == 2
+    finally:
+        httpd.shutdown()
+
+
+def test_submit_validation(env):
+    eng, client = env
+    add_server(eng, "S1", "127.0.0.1:1", 0)
+    add_server(eng, "S2", "127.0.0.9:1", 1)
+    login = {"username": "a", "password": "b"}
+    post = lambda **kw: client.post("/api/config-jobs", json={"credential": login, **kw})  # noqa: E731
+    assert post(server_serials=["S1"]).status_code == 422                        # nothing to do
+    assert post(server_serials=[], ad_groups=GROUPS).status_code == 422
+    assert post(server_serials=["S1", "S1"], ad_groups=GROUPS).status_code == 422
+    assert post(server_serials=["NOPE"], ad_groups=GROUPS).status_code == 404
+    net = {"ip": "127.0.0.3", "netmask": "255.255.255.0", "gateway": "127.0.0.254"}
+    assert post(server_serials=["S1", "S2"], network=net).status_code == 422     # one server only
+    bad = post(server_serials=["S1"], network={**net, "gateway": "9.9.9.9"})
+    assert bad.status_code == 422
+    clash = post(server_serials=["S1"], network={**net, "ip": "127.0.0.9"})
+    assert clash.status_code == 409
+    r = client.post("/api/config-jobs", json={"server_serials": ["S1"], "credential": {"credential_id": 99},
+                                              "ad_groups": GROUPS})
+    assert r.status_code == 404
+    assert client.get("/api/config-jobs/nope").status_code == 404
+
+
+def test_same_server_cannot_have_two_active_jobs(env):
+    eng, client = env
+    add_server(eng, "S1", "127.0.0.1:1")
+    with Session(eng) as s:
+        s.add(ConfigJob(id="x", server_serial="S1", status="running", request={}, steps=[]))
+        s.commit()
+    r = client.post("/api/config-jobs", json={"server_serials": ["S1"],
+                    "credential": {"username": "a", "password": "b"}, "ad_groups": GROUPS})
+    assert r.status_code == 409
+
+
+def test_restart_fails_unfinished_jobs(env):
+    eng, _ = env
+    with Session(eng) as s:
+        s.add(ConfigJob(id="x", server_serial="S1", status="queued", request={}, steps=[]))
+        s.commit()
+    config_jobs.stop()
+    config_jobs.start()
+    with Session(eng) as s:
+        job = s.get(ConfigJob, "x")
+        assert job.status == "failed" and "restart" in job.error
+
+
+def test_exactly_ten_workers_and_rest_queue(env, monkeypatch):
+    eng, client = env
+    running, peak, release = 0, 0, threading.Event()
+    lock = threading.Lock()
+
+    def fake_execute(job_id, address, login, request):
+        nonlocal running, peak
+        with lock:
+            running += 1
+            peak = max(peak, running)
+        release.wait(10)
+        with lock:
+            running -= 1
+
+    monkeypatch.setattr(config_jobs, "_execute", fake_execute)
+    serials = [f"S{i}" for i in range(25)]
+    for i, s in enumerate(serials):
+        add_server(eng, s, f"10.0.0.{i}", i)
+    r = client.post("/api/config-jobs", json={"server_serials": serials,
+                    "credential": {"username": "a", "password": "b"}, "ad_groups": GROUPS})
+    ids = [j["id"] for j in r.json()["jobs"]]
+    deadline = time.monotonic() + 5
+    while running < 10 and time.monotonic() < deadline:
+        time.sleep(0.02)
+    time.sleep(0.3)  # give an 11th worker the chance to wrongly start
+    statuses = [client.get(f"/api/config-jobs/{i}").json()["status"] for i in ids]
+    assert statuses.count("running") == 10 and statuses.count("queued") == 15
+    release.set()
+    jobs = wait_done(client, ids)
+    assert all(j["status"] == "succeeded" for j in jobs)
+    assert peak == 10

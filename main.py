@@ -9,7 +9,9 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from sqlmodel import col, select
 
+import config_jobs
 import db
+from config_api import router as config_router
 from db import SessionDep, create_db_and_tables, get_sensors_db, get_server_db_data, get_servers_db
 from errors import AuthFailed, ConnectionFailed, DeviceError, NotFound, Timeout
 from health_check import health_check_runner
@@ -26,6 +28,7 @@ STATUS = {NotFound: 404, AuthFailed: 502, Timeout: 504, ConnectionFailed: 503}
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     create_db_and_tables()
+    config_jobs.start()
     scheduler = BackgroundScheduler()
     scheduler.add_job(
         health_check_runner, "interval", seconds=30, max_instances=1, coalesce=True
@@ -36,6 +39,7 @@ async def lifespan(app: FastAPI):
     yield
     scheduler.shutdown()
     runner.shutdown()
+    config_jobs.stop()
 
 
 app = FastAPI(lifespan=lifespan)
@@ -136,6 +140,7 @@ def device_error_handler(request: Request, exc: DeviceError):
     )
 
 app.include_router(api)
+app.include_router(config_router)
 DASHBOARD_DIST = Path(__file__).parent / "dashboard" / "dist"
 if DASHBOARD_DIST.is_dir():
     app.mount("/", StaticFiles(directory=DASHBOARD_DIST, html=True), name="dashboard")
