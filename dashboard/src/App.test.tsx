@@ -3,6 +3,8 @@ import userEvent from "@testing-library/user-event";
 import { jsonResponse } from "./test/fixtures";
 import App from "./App";
 
+beforeEach(() => { window.location.hash = ""; });
+
 vi.mock("./components/Dashboard", () => ({ Dashboard: () => <p>dashboard stub</p> }));
 
 function stubApi(opts: { signedIn: boolean }) {
@@ -22,9 +24,23 @@ it("switches between the dashboard and the configuration page when signed in", a
   render(<App />);
   expect(await screen.findByText("dashboard stub")).toBeInTheDocument();
   expect(screen.getByText("Signed in as admin")).toBeInTheDocument();
-  await userEvent.click(screen.getByRole("button", { name: "Server configuration" }));
+  await userEvent.click(screen.getByRole("link", { name: "Server configuration" }));
   expect(screen.getByRole("heading", { name: "Server configuration" })).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "Server configuration" })).toHaveAttribute("aria-current", "page");
+  expect(screen.getByRole("link", { name: "Server configuration" })).toHaveAttribute("aria-current", "page");
+  await userEvent.click(screen.getByRole("link", { name: "Dashboard" }));
+  expect(await screen.findByText("dashboard stub")).toBeInTheDocument();
+});
+
+it("opens the server and sensor pages from a deep link and goes back to the rack", async () => {
+  stubApi({ signedIn: true });
+  window.location.hash = "#/servers/SN1";
+  render(<App />);
+  expect(await screen.findByRole("heading", { name: "Unknown server" })).toBeInTheDocument();
+  expect(screen.queryByText("dashboard stub")).not.toBeInTheDocument();
+  await userEvent.click(screen.getByRole("link", { name: "← Back to rack" }));
+  expect(await screen.findByText("dashboard stub")).toBeInTheDocument();
+  window.location.hash = "#/sensors/S1";
+  expect(await screen.findByRole("heading", { name: "Unknown sensor" })).toBeInTheDocument();
 });
 
 it("shows only the login form until signed in, then can sign out", async () => {
@@ -83,7 +99,7 @@ it("returns to the login form when any API call is answered 401", async () => {
     return Promise.resolve(jsonResponse([]));
   }));
   render(<App />);
-  await userEvent.click(await screen.findByRole("button", { name: "Server configuration" }));
+  await userEvent.click(await screen.findByRole("link", { name: "Server configuration" }));
   expect(await screen.findByText("Your session has ended. Please sign in again.")).toBeInTheDocument();
   expect(screen.queryByRole("heading", { name: "Server configuration" })).not.toBeInTheDocument();
 });

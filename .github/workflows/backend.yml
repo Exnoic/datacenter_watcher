@@ -1,0 +1,27 @@
+name: Backend
+on:
+  pull_request:
+    paths: ["**.py", "pyproject.toml", "uv.lock", "alembic/**", ".github/workflows/backend.yml"]
+  push:
+    branches: [main]
+    paths: ["**.py", "pyproject.toml", "uv.lock", "alembic/**", ".github/workflows/backend.yml"]
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      timescale:
+        image: timescale/timescaledb:latest-pg17
+        env:
+          POSTGRES_USER: datacenter
+          POSTGRES_PASSWORD: datacenter
+          POSTGRES_DB: datacenter
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U datacenter" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      # Enables the tests that compare TimescaleDB time_bucket against the Python fallback.
+      TIMESCALE_TEST_URL: postgresql+psycopg://datacenter:datacenter@localhost:5432/datacenter
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - run: uv run pytest tests

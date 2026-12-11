@@ -45,7 +45,8 @@ export interface Notification {
 
 export interface LatestReading { id: string; value: number | null; timestamp: string }
 export interface LatestTemperatures { servers: LatestReading[]; sensors: LatestReading[] }
-export interface HistoryPoint { timestamp: string; value: number | null }
+/** One reading, or one bucket of a downsampled range (`value` is the average). */
+export interface HistoryPoint { timestamp: string; value: number | null; min: number | null; max: number | null }
 
 // Mirrors schemas.py. state "UnavailableOffline" means "no data", not "broken".
 export interface Status { state: string | null; health: string | null }

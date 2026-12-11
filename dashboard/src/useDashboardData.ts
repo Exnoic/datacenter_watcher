@@ -4,7 +4,7 @@ import type { LatestTemperatures, Notification, Sensor, Server } from "./compone
 
 const POLL_MS = 5000;
 
-/** Servers, sensors, latest temperatures and active alerts, refreshed every few seconds. */
+/** Servers, sensors, latest temperatures and active alerts, refreshed every few seconds. `loaded` turns true after the first successful fetch. */
 export function useDashboardData() {
   const [servers, setServers] = useState<Server[]>([]);
   const [sensors, setSensors] = useState<Sensor[]>([]);
@@ -12,6 +12,7 @@ export function useDashboardData() {
   const [notifications, setNotifications] = useState<Notification[]>([]);
   const [tick, setTick] = useState(0);
   const [error, setError] = useState<string | null>(null);
+  const [loaded, setLoaded] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -29,6 +30,7 @@ export function useDashboardData() {
         setTemps(t);
         setNotifications(n);
         setError(null);
+        setLoaded(true);
       } catch (err) {
         if (!cancelled) setError(toMessage(err));
       }
@@ -46,5 +48,5 @@ export function useDashboardData() {
     setTick((n) => n + 1);
   };
 
-  return { servers, sensors, temps, notifications, error, refresh };
+  return { servers, sensors, temps, notifications, error, loaded, refresh };
 }

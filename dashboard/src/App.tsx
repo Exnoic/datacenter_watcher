@@ -1,13 +1,13 @@
-import { useState } from 'react';
 import { AuthGate } from './components/AuthGate';
 import { ConfigPage } from './components/ConfigPage';
 import { Dashboard } from './components/Dashboard';
+import { SensorPage } from './components/SensorPage';
+import { ServerPage } from './components/ServerPage';
+import { routeHref, useRoute } from './route';
 import './App.css'
 
-type View = "dashboard" | "config";
-
 export default function App() {
-  const [view, setView] = useState<View>("dashboard");
+  const route = useRoute();
   return (
     <main>
       <h1>Datacenter Watcher</h1>
@@ -15,14 +15,17 @@ export default function App() {
         {(session, onLogout) => (
           <>
             <nav className="nav" aria-label="Main">
-              <button type="button" aria-current={view === "dashboard" ? "page" : undefined}
-                onClick={() => { setView("dashboard"); }}>Dashboard</button>
-              <button type="button" aria-current={view === "config" ? "page" : undefined}
-                onClick={() => { setView("config"); }}>Server configuration</button>
+              <a href={routeHref({ page: "dashboard" })}
+                aria-current={route.page === "dashboard" ? "page" : undefined}>Dashboard</a>
+              <a href={routeHref({ page: "config" })}
+                aria-current={route.page === "config" ? "page" : undefined}>Server configuration</a>
               <span className="muted nav-user">Signed in as {session.username}</span>
               <button type="button" onClick={onLogout}>Sign out</button>
             </nav>
-            {view === "dashboard" ? <Dashboard /> : <ConfigPage />}
+            {route.page === "config" ? <ConfigPage />
+              : route.page === "server" ? <ServerPage key={route.id} serial={route.id} />
+              : route.page === "sensor" ? <SensorPage key={route.id} sensorId={route.id} />
+              : <Dashboard />}
           </>
         )}
       </AuthGate>
