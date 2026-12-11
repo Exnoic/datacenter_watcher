@@ -1,16 +1,16 @@
 import pytest
 from fastapi.testclient import TestClient
 from sqlmodel import Session, SQLModel, create_engine, select
+from test_auto_resolve import add_temps, make_sensor, notes  # noqa: F401  (also registers the id hook)
+from test_poller import Env, server
 
 import db
 import health_check
 import main
 import notifications
 import thresholds
-from models import AlertSettings, Notification, Sensor, Server
+from models import AlertSettings, Sensor, Server
 from poller import CONFIRM_POLLS, Observation
-from test_auto_resolve import add_temps, make_sensor, notes  # noqa: F401  (also registers the id hook)
-from test_poller import Env, server
 from thresholds import AlertRules, load_rules
 
 # -- poller: server temperature alert ------------------------------------------

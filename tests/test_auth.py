@@ -1,3 +1,6 @@
+import threading
+from datetime import UTC, datetime, timedelta
+
 import pytest
 from fastapi.testclient import TestClient
 from sqlmodel import Session, SQLModel, create_engine, select
@@ -101,7 +104,6 @@ def test_logout_ends_the_session(env):
 
 
 def test_expired_session_is_rejected(env):
-    from datetime import UTC, datetime, timedelta
     eng, client = env
     login(client)
     with Session(eng) as s:
@@ -132,7 +134,6 @@ def test_successful_login_resets_the_failure_count(env):
 
 
 def test_parallel_guesses_cannot_slip_past_the_limit(env):
-    import threading
     _, client = env
     codes = []
 
@@ -164,7 +165,8 @@ def test_overall_per_username_and_per_ip_limits(env, monkeypatch):
     assert login(TestClient(main.app, client=("198.51.100.99", 1)), "bad").status_code == 429
     monkeypatch.setattr(auth, "MAX_PER_USER", 100)
     monkeypatch.setattr(auth, "MAX_PER_IP", 2)
-    login(client, "bad", "a"); login(client, "bad", "b")  # noqa: E702
+    login(client, "bad", "a")
+    login(client, "bad", "b")
     assert login(client, "bad", "c").status_code == 429
 
 
@@ -205,7 +207,6 @@ def test_password_hash_scheme_is_checked():
 
 
 def test_expired_sessions_are_purged_at_login(env):
-    from datetime import UTC, datetime, timedelta
     eng, client = env
     with Session(eng) as s:
         s.add(AuthSession(token_hash="old", user_id=1, expires_at=datetime.now(UTC) - timedelta(hours=1)))

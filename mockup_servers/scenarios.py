@@ -69,12 +69,12 @@ class Scenario:
         cfg.pop("description", None)
         for k, v in (overrides or {}).items():
             if k not in cfg:
-                raise ValueError("unknown field '%s' (allowed: %s)" % (k, ", ".join(sorted(cfg))))
+                raise ValueError(f"unknown field '{k}' (allowed: {', '.join(sorted(cfg))})")
             if k in ("servers", "sensors"):
                 if not isinstance(v, list) or not all(isinstance(i, int) and i >= 1 for i in v):
-                    raise ValueError("'%s' must be a list of 1-based numbers" % k)
+                    raise ValueError(f"'{k}' must be a list of 1-based numbers")
             elif not isinstance(v, (int, float)) or v <= 0:
-                raise ValueError("'%s' must be a positive number" % k)
+                raise ValueError(f"'{k}' must be a positive number")
             cfg[k] = v
         # Restarting while cooling continues from the current offset.
         current = self.offset()
@@ -203,7 +203,7 @@ def make_control_handler(mgr):
             if len(p) == 3 and p[:2] == ["api", "scenarios"]:
                 sc = mgr.scenarios.get(p[2])
                 if not sc:
-                    return self.fail(404, "no scenario named '%s'" % p[2])
+                    return self.fail(404, f"no scenario named '{p[2]}'")
                 return self.send_json(200, {"ok": True, "scenario": mgr.state(sc, detail=True)})
             self.fail(404, "not found")
 
@@ -227,13 +227,13 @@ def make_control_handler(mgr):
             if len(p) == 4 and p[:2] == ["api", "scenarios"] and p[3] in ("start", "stop"):
                 sc = mgr.scenarios.get(p[2])
                 if not sc:
-                    return self.fail(404, "no scenario named '%s'" % p[2])
+                    return self.fail(404, f"no scenario named '{p[2]}'")
                 with mgr.lock:
                     try:
                         sc.start(body) if p[3] == "start" else sc.stop()
                     except ValueError as e:
                         return self.fail(400, str(e))
-                print("[control] scenario '%s' %s -> phase %s" % (sc.name, p[3], sc.phase), flush=True)
+                print(f"[control] scenario '{sc.name}' {p[3]} -> phase {sc.phase}", flush=True)
                 return self.send_json(200, {"ok": True, "scenario": mgr.state(sc, detail=True)})
             self.fail(404, "not found")
 

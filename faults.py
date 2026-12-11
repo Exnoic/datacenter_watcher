@@ -29,34 +29,46 @@ def _status(item: dict[str, Any]) -> tuple[str | None, str | None]:
     return status.get("State"), status.get("Health")
 
 
+def _fan_fault(fan: dict[str, Any]) -> str | None:
+    state, health = _status(fan)
+    reading = fan.get("Reading")
+    if state == OFFLINE or reading is None:
+        return None  # unknown, not broken
+    if state == "Absent":
+        return None  # empty fan slot (common on iDRAC/iLO)
+    low = fan.get("LowerThresholdCritical")
+    # iLO reports fan speed in percent without thresholds, so its own
+    # Critical health on a running fan is the only failure signal.
+    failed = low is not None and reading <= low
+    if reading == 0 or failed or (state == "Enabled" and health == "Critical"):
+        name = fan.get("Name", "fan")
+        units = fan.get("ReadingUnits") or "RPM"
+        return f"{name} reports {reading} {units}"
+    return None
+
+
+def _redundancy_lost(red: dict[str, Any]) -> bool:
+    state, health = _status(red)
+    return state == "Enabled" and health not in (None, "OK")
+
+
 def classify(thermal: dict[str, Any], power: dict[str, Any]) -> Faults:
     result = Faults()
 
-    for group in (
-        thermal.get("Temperatures", []),
-        thermal.get("Fans", []),
-        power.get("Voltages", []),
-        power.get("PowerSupplies", []),
-    ):
-        for item in group:
-            if _status(item)[0] == OFFLINE:
-                result.has_unknown = True
+    result.has_unknown = any(
+        _status(item)[0] == OFFLINE
+        for group in (
+            thermal.get("Temperatures", []),
+            thermal.get("Fans", []),
+            power.get("Voltages", []),
+            power.get("PowerSupplies", []),
+        )
+        for item in group
+    )
 
     for fan in thermal.get("Fans", []):
-        state, health = _status(fan)
-        reading = fan.get("Reading")
-        if state == OFFLINE or reading is None:
-            continue  # unknown, not broken
-        if state == "Absent":
-            continue  # empty fan slot (common on iDRAC/iLO)
-        low = fan.get("LowerThresholdCritical")
-        # iLO reports fan speed in percent without thresholds, so its own
-        # Critical health on a running fan is the only failure signal.
-        failed = low is not None and reading <= low
-        if reading == 0 or failed or (state == "Enabled" and health == "Critical"):
-            name = fan.get("Name", "fan")
-            units = fan.get("ReadingUnits") or "RPM"
-            result.faults[f"fan:{name}"] = f"{name} reports {reading} {units}"
+        if message := _fan_fault(fan):
+            result.faults[f"fan:{fan.get('Name', 'fan')}"] = message
 
     for psu in power.get("PowerSupplies", []):
         state, health = _status(psu)
@@ -66,8 +78,7 @@ def classify(thermal: dict[str, Any], power: dict[str, Any]) -> Faults:
 
     for doc in (thermal, power):
         for red in doc.get("Redundancy", []):
-            state, health = _status(red)
-            if state == "Enabled" and health not in (None, "OK"):
+            if _redundancy_lost(red):
                 name = red.get("Name", "redundancy")
                 result.faults[f"redundancy:{name}"] = f"{name} lost"
 

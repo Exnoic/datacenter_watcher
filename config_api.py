@@ -7,21 +7,25 @@ except /credentials/generate-password which returns a fresh random one.
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
-from pydantic import BaseModel, Field, StringConstraints, model_validator
+from pydantic import Field, StringConstraints, model_validator
 from sqlalchemy import or_
 from sqlalchemy.exc import IntegrityError
-from sqlmodel import col, select
+from sqlmodel import Session, col, select
 
 import auth
 import config_jobs
 import secrets_store
-from redfish_config import Network, host_of, validate_network
+from api_models import StrictModel
 from config_jobs import Login
 from db import SessionDep
 from models import AdTemplate, ConfigJob, Credential, Sensor, Server
 from passwordgen import DEFAULT_LENGTH, MAX_LENGTH, MIN_LENGTH, generate_password
+from redfish_config import Network, host_of, validate_network
 
-router = APIRouter(prefix="/api", tags=["server-config"], dependencies=[Depends(auth.same_origin), Depends(auth.current_user)])
+router = APIRouter(
+    prefix="/api", tags=["server-config"],
+    dependencies=[Depends(auth.same_origin), Depends(auth.current_user)],
+)
 
 Role = Literal["Administrator", "Operator", "ReadOnly"]
 Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=128)]
@@ -30,7 +34,7 @@ GroupName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1
                                              pattern=r"^[^\x00-\x1f\x7f]+$")]
 
 
-class AdGroup(BaseModel):
+class AdGroup(StrictModel):
     name: GroupName
     role: Role
 
@@ -77,13 +81,13 @@ def search_servers(
 # -- credentials ---------------------------------------------------------------
 
 
-class CredentialIn(BaseModel):
+class CredentialIn(StrictModel):
     name: Name
     username: Name
     password: Annotated[str, Field(min_length=1, max_length=128)]
 
 
-class CredentialUpdate(BaseModel):
+class CredentialUpdate(StrictModel):
     name: Name | None = None
     username: Name | None = None
     password: Annotated[str, Field(min_length=1, max_length=128)] | None = None
@@ -150,7 +154,7 @@ def delete_credential(session: SessionDep, credential_id: int):
     return Response(status_code=204)
 
 
-class GenerateRequest(BaseModel):
+class GenerateRequest(StrictModel):
     length: Annotated[int, Field(ge=MIN_LENGTH, le=MAX_LENGTH)] = DEFAULT_LENGTH
     symbols: bool = True
 
@@ -164,7 +168,7 @@ def generate(body: GenerateRequest | None = None):
 # -- AD templates -----------------------------------------------------------------
 
 
-class TemplateIn(BaseModel):
+class TemplateIn(StrictModel):
     name: Name
     groups: Annotated[list[AdGroup], Field(max_length=64)]
 
@@ -218,22 +222,22 @@ def delete_template(session: SessionDep, template_id: int):
 # -- jobs ---------------------------------------------------------------------------
 
 
-class CredentialRef(BaseModel):
+class CredentialRef(StrictModel):
     credential_id: int
 
 
-class CredentialLogin(BaseModel):
+class CredentialLogin(StrictModel):
     username: Name
     password: Annotated[str, Field(min_length=1, max_length=128)]
 
 
-class NetworkIn(BaseModel):
+class NetworkIn(StrictModel):
     ip: str
     netmask: str
     gateway: str
 
 
-class JobRequest(BaseModel):
+class JobRequest(StrictModel):
     server_serials: Annotated[list[str], Field(min_length=1, max_length=500)]
     credential: CredentialRef | CredentialLogin
     # None = leave AD mappings alone; [] = remove all mappings
@@ -273,6 +277,46 @@ def _job_out(job: ConfigJob, names: dict[str, str]) -> dict:
     }
 
 
+def _ad_groups_for(session: Session, body: JobRequest) -> list[dict] | None:
+    if body.ad_template_id is not None:
+        template = session.get(AdTemplate, body.ad_template_id)
+        if template is None:
+            raise HTTPException(404, "Unknown template")
+        return template.groups
+    if body.ad_groups is not None:
+        return [g.model_dump() for g in body.ad_groups]
+    return None
+
+
+def _checked_network(session: Session, body: JobRequest) -> dict:
+    """Validate the requested network change; it may not collide with another device."""
+    net = Network(**body.network.model_dump())
+    try:
+        validate_network(net)
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from error
+    target = body.server_serials[0]
+    others = [s.ip for s in session.exec(select(Server)) if s.serial_number != target]
+    others += session.exec(select(Sensor.ip)).all()
+    if any(host_of(ip) == net.ip for ip in others):
+        raise HTTPException(409, f"{net.ip} is already used by another server or sensor")
+    return body.network.model_dump()
+
+
+def _login_for(session: Session, body: JobRequest) -> tuple[Login, int | None]:
+    """The BMC login to use, and the stored credential id it came from (None for inline credentials)."""
+    if not isinstance(body.credential, CredentialRef):
+        return Login(body.credential.username, body.credential.password), None
+    stored = session.get(Credential, body.credential.credential_id)
+    if stored is None:
+        raise HTTPException(404, "Unknown credential")
+    try:
+        login = Login(stored.username, secrets_store.decrypt(stored.password_enc))
+    except secrets_store.SecretsError as error:
+        raise HTTPException(503, str(error)) from error
+    return login, stored.id
+
+
 @router.post("/config-jobs", status_code=202)
 def create_jobs(session: SessionDep, body: JobRequest):
     servers = {s.serial_number: s for s in session.exec(
@@ -280,39 +324,12 @@ def create_jobs(session: SessionDep, body: JobRequest):
     missing = [s for s in body.server_serials if s not in servers]
     if missing:
         raise HTTPException(404, f"Unknown servers: {', '.join(missing)}")
-    request: dict = {"ad_groups": None}
-    if body.ad_template_id is not None:
-        template = session.get(AdTemplate, body.ad_template_id)
-        if template is None:
-            raise HTTPException(404, "Unknown template")
-        request["ad_groups"] = template.groups
-    elif body.ad_groups is not None:
-        request["ad_groups"] = [g.model_dump() for g in body.ad_groups]
-
+    request: dict = {"ad_groups": _ad_groups_for(session, body)}
     if body.network:
-        net = Network(**body.network.model_dump())
-        try:
-            validate_network(net)
-        except ValueError as error:
-            raise HTTPException(422, str(error)) from error
-        target = body.server_serials[0]
-        others = [s.ip for s in session.exec(select(Server)) if s.serial_number != target]
-        others += session.exec(select(Sensor.ip)).all()
-        if any(host_of(ip) == net.ip for ip in others):
-            raise HTTPException(409, f"{net.ip} is already used by another server or sensor")
-        request["network"] = body.network.model_dump()
-
-    if isinstance(body.credential, CredentialRef):
-        stored = session.get(Credential, body.credential.credential_id)
-        if stored is None:
-            raise HTTPException(404, "Unknown credential")
-        try:
-            login = Login(stored.username, secrets_store.decrypt(stored.password_enc))
-        except secrets_store.SecretsError as error:
-            raise HTTPException(503, str(error)) from error
-        request["credential_id"] = stored.id
-    else:
-        login = Login(body.credential.username, body.credential.password)
+        request["network"] = _checked_network(session, body)
+    login, credential_id = _login_for(session, body)
+    if credential_id is not None:
+        request["credential_id"] = credential_id
 
     try:
         jobs = config_jobs.submit_all(session, body.server_serials, login, request)

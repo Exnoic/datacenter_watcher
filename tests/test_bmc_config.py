@@ -22,7 +22,7 @@ def start(profile):
     httpd = ThreadingHTTPServer(("127.0.0.1", 0), rm.make_handler(mock))
     httpd.daemon_threads = True
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
-    return mock, httpd, "http://127.0.0.1:%d" % httpd.server_address[1]
+    return mock, httpd, f"http://127.0.0.1:{httpd.server_address[1]}"
 
 
 @pytest.fixture(params=["idrac9", "idrac10", "ilo5", "ilo6"])
@@ -38,7 +38,7 @@ def paths(mock):
     c = mock.config
     mid = mock.manager_id
     return {
-        "eth": "/redfish/v1/Managers/%s/EthernetInterfaces/%s" % (mid, c.eth_id),
+        "eth": f"/redfish/v1/Managers/{mid}/EthernetInterfaces/{c.eth_id}",
         "accounts": c.acct_base.replace("/Managers/1", "/Managers/" + mid),
     }
 
@@ -145,7 +145,7 @@ def test_directory_group_mapping_roundtrip(bmc):
         assert c.patch("/redfish/v1/AccountService",
                        json={"ActiveDirectory": {"RemoteRoleMapping": [{"RemoteGroup": "x", "LocalRole": "God"}]}}
                        ).status_code == 400
-        too_many = [{"RemoteGroup": "g%d" % i, "LocalRole": "ReadOnly"} for i in range(7)]
+        too_many = [{"RemoteGroup": f"g{i}", "LocalRole": "ReadOnly"} for i in range(7)]
         assert c.patch("/redfish/v1/AccountService",
                        json={"ActiveDirectory": {"RemoteRoleMapping": too_many}}).status_code == 400
         assert c.get("/redfish/v1/AccountService").json()["ActiveDirectory"]["RemoteRoleMapping"] == mapping
@@ -166,15 +166,18 @@ def test_account_lifecycle_and_privileges(bmc):
         assert c.patch(acct, json={"UserName": "bob", "Password": GOOD_PW, "RoleId": "Operator",
                                    "Enabled": True}).status_code == 200
     body = c.get(acct).json()
-    assert body["UserName"] == "bob" and body["RoleId"] == "Operator" and "Password" not in str(body.get("Password", ""))
+    assert body["UserName"] == "bob"
+    assert body["RoleId"] == "Operator"
+    assert "Password" not in str(body.get("Password", ""))
     # an Operator can read but not configure
     with httpx.Client(base_url=c.base_url, auth=("bob", GOOD_PW)) as bob:
         assert bob.get(acct).status_code == 200
         assert bob.patch(acct, json={"RoleId": "Administrator"}).status_code == 403
     # password change takes effect for logins; the old one stops working
     assert c.patch(acct, json={"Password": "Another-Pass-1"}).status_code == 200
-    login = lambda pw: httpx.post(str(c.base_url) + "/redfish/v1/SessionService/Sessions",
-                                  json={"UserName": "bob", "Password": pw}).status_code
+    def login(pw):
+        return httpx.post(str(c.base_url) + "/redfish/v1/SessionService/Sessions",
+                          json={"UserName": "bob", "Password": pw}).status_code
     assert login(GOOD_PW) == 401 and login("Another-Pass-1") == 201
 
 
@@ -294,7 +297,7 @@ def test_hpe_account_cap_and_duplicates(ilo):
     mock, c = ilo
     base = paths(mock)["accounts"]
     for i in range(11):                      # root + 11 = 12
-        assert c.post(base, json={"UserName": "u%d" % i, "Password": GOOD_PW}).status_code == 201
+        assert c.post(base, json={"UserName": f"u{i}", "Password": GOOD_PW}).status_code == 201
     over = c.post(base, json={"UserName": "one-too-many", "Password": GOOD_PW})
     assert over.status_code == 400 and "No more resources" in ids(over)[0]
     # renaming onto an existing name is refused too

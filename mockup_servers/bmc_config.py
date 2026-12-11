@@ -114,8 +114,8 @@ def _hpe_privs(role):
 
 
 def _etag(vendor, body):
-    digest = hashlib.sha1(json.dumps(body, sort_keys=True).encode()).hexdigest()
-    return '"%s"' % digest[:16] if vendor == "dell" else 'W/"%s"' % digest[:16].upper()
+    digest = hashlib.sha1(json.dumps(body, sort_keys=True).encode(), usedforsecurity=False).hexdigest()
+    return f'"{digest[:16]}"' if vendor == "dell" else f'W/"{digest[:16].upper()}"'
 
 
 def _ipv4(value, prop, allow_empty=False):
@@ -126,7 +126,7 @@ def _ipv4(value, prop, allow_empty=False):
             raise ValueError
         return str(ipaddress.IPv4Address(value))
     except ValueError:
-        raise fail(400, "PropertyValueFormatError", (value, prop), ["#" + prop.replace(".", "/")])
+        raise fail(400, "PropertyValueFormatError", (value, prop), ["#" + prop.replace(".", "/")]) from None
 
 
 def _mask(value, prop):
@@ -140,7 +140,7 @@ def _mask(value, prop):
 def _check_subnet(address, mask, gateway):
     if not (address and mask and gateway):
         return
-    net = ipaddress.IPv4Network("%s/%s" % (address, mask), strict=False)
+    net = ipaddress.IPv4Network(f"{address}/{mask}", strict=False)
     unusable = (net.network_address, net.broadcast_address)
     gw, ad = ipaddress.IPv4Address(gateway), ipaddress.IPv4Address(address)
     if gw not in net or ad in unusable:
@@ -188,7 +188,7 @@ class BmcConfig:
             "static": {"address": "%s.%d" % (base, host), "netmask": "255.255.255.0",
                        "gateway": base + ".1"},
             "dns": [base + ".2", base + ".3"],
-            "mac": "AC:1F:6B:%02X:%02X:%02X" % (n // 256 % 256, n % 256, 0x40 + n % 64),
+            "mac": f"AC:1F:6B:{n // 256 % 256:02X}:{n % 256:02X}:{0x40 + n % 64:02X}",
         }
         self.attrs = {}      # Dell non-network attributes
         self.hpe_dir = {}    # HPE directory state
@@ -290,7 +290,7 @@ class BmcConfig:
         if path == self.eth_base:
             return self._coll(path, "#EthernetInterfaceCollection.EthernetInterfaceCollection",
                               "Ethernet Network Interface Collection", [self.eth_id])
-        if path == "%s/%s" % (self.eth_base, self.eth_id):
+        if path == f"{self.eth_base}/{self.eth_id}":
             return self._eth()
         if v == "dell" and path == self.attr_path:
             return self._dell_attributes()
@@ -299,15 +299,15 @@ class BmcConfig:
     def _coll(self, path, type_, name, ids):
         return {"@odata.id": path, "@odata.type": type_, "Name": name,
                 "Members@odata.count": len(ids),
-                "Members": [{"@odata.id": "%s/%s" % (path, i)} for i in ids]}
+                "Members": [{"@odata.id": f"{path}/{i}"} for i in ids]}
 
     def _account(self, aid):
         a = self.accounts[aid]
-        path = "%s/%s" % (self.acct_base, aid)
+        path = f"{self.acct_base}/{aid}"
         role = self.role_of(a)
         body = self._odata(path, "#ManagerAccount.v1_3_0.ManagerAccount", aid, "User Account",
                            UserName=a["UserName"], RoleId=role,
-                           Links={"Role": {"@odata.id": "%s/%s" % (self.role_base, role)}} if role in ROLES else {})
+                           Links={"Role": {"@odata.id": f"{self.role_base}/{role}"}} if role in ROLES else {})
         if self.vendor == "dell":
             body.update(Enabled=a["Enabled"], Locked=a["Locked"], Password=None)
         else:
@@ -321,7 +321,7 @@ class BmcConfig:
             name = self.attrs["ADGroup.%d.Name" % i]
             if name:
                 dom = self.attrs["ADGroup.%d.Domain" % i]
-                out.append({"RemoteGroup": "%s@%s" % (name, dom) if dom else name,
+                out.append({"RemoteGroup": f"{name}@{dom}" if dom else name,
                             "LocalRole": DELL_PRIV_REV.get(self.attrs["ADGroup.%d.Privilege" % i], "None")})
         return out
 
@@ -338,7 +338,7 @@ class BmcConfig:
             a = self.attrs
             body["ActiveDirectory"] = {
                 "ServiceEnabled": a["ActiveDirectory.1.Enable"] == "Enabled",
-                "ServiceAddresses": [x for x in (a["ActiveDirectory.1.DomainController%d" % i] for i in (1, 2, 3)) if x],
+                "ServiceAddresses": [x for i in (1, 2, 3) if (x := a[f"ActiveDirectory.1.DomainController{i}"])],
                 "Authentication": {"AuthenticationType": "UsernameAndPassword", "Username": None, "Password": None},
                 "RemoteRoleMapping": self._dell_ad_mappings()}
             body["LDAP"] = {"ServiceEnabled": False, "ServiceAddresses": [], "RemoteRoleMapping": []}
@@ -365,7 +365,7 @@ class BmcConfig:
 
     def _eth(self):
         n, e = self.net, self._eff()
-        path = "%s/%s" % (self.eth_base, self.eth_id)
+        path = f"{self.eth_base}/{self.eth_id}"
         addr = {"Address": e["address"], "SubnetMask": e["netmask"], "Gateway": e["gateway"],
                 "AddressOrigin": "DHCP" if n["dhcp"] else "Static"}
         s = n["static"]
@@ -448,7 +448,7 @@ class BmcConfig:
             return self._patch_account_service(path, body)
         if path.startswith(self.acct_base + "/"):
             return self._patch_account(path, body)
-        if path == "%s/%s" % (self.eth_base, self.eth_id):
+        if path == f"{self.eth_base}/{self.eth_id}":
             return self._patch_eth(path, body)
         if self.vendor == "dell" and path == self.attr_path:
             return self._patch_dell_attrs(path, body)
@@ -581,7 +581,7 @@ class BmcConfig:
         self._unique(new)
         self.next_id += 1
         self.accounts = new
-        loc = "%s/%s" % (self.acct_base, aid)
+        loc = f"{self.acct_base}/{aid}"
         return self._done(loc, 201, {"Location": loc})
 
     def _delete(self, path):
@@ -784,7 +784,8 @@ class BmcConfig:
             raise fail(400, "IDRAC.2.8.ISM0013", (), ["#Attributes/IPv4.1.Address"])
         self._finish_net(new_net)
         if new_attrs["ActiveDirectory.1.Enable"] == "Enabled" and not new_attrs["ActiveDirectory.1.DomainController1"]:
-            raise fail(400, "PropertyValueConflict", ("ActiveDirectory.1.Enable", "ActiveDirectory.1.DomainController1"))
+            raise fail(400, "PropertyValueConflict",
+                       ("ActiveDirectory.1.Enable", "ActiveDirectory.1.DomainController1"))
         self.attrs = new_attrs
         self.net = new_net
 

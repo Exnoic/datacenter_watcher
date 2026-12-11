@@ -4,19 +4,29 @@ import time
 import pytest
 from cryptography.fernet import Fernet
 from fastapi.testclient import TestClient
+from redfish.rest.v1 import JsonDecodingError
 from sqlmodel import Session, SQLModel, create_engine, select
 
+import auth
 import config_jobs
 import db
 import main
 import redfish_api
 import redfish_config
 import secrets_store
-from redfish_config import (
-    BmcConfig, ConfigError, Network, host_of, secure_url, validate_network, verify_network, with_port,
-)
-from models import ConfigJob, Credential, Server
+from errors import AuthFailed
+from models import ConfigJob, Credential, Sensor, Server
 from passwordgen import SYMBOLS, generate_password
+from redfish_config import (
+    BmcConfig,
+    ConfigError,
+    Network,
+    host_of,
+    secure_url,
+    validate_network,
+    verify_network,
+    with_port,
+)
 from tests.fake_bmc import FakeBmc, serve
 
 
@@ -196,7 +206,6 @@ def test_set_ad_groups_uses_vendor_path(fake):
 
 
 def test_bad_password_is_auth_failure(fake):
-    from errors import AuthFailed
     _, addr = fake
     with pytest.raises(AuthFailed):
         BmcConfig(addr, "admin", "wrong")
@@ -308,7 +317,10 @@ def test_submit_validation(env):
     add_server(eng, "S1", "127.0.0.1:1", 0)
     add_server(eng, "S2", "127.0.0.9:1", 1)
     login = {"username": "a", "password": "b"}
-    post = lambda **kw: client.post("/api/config-jobs", json={"credential": login, **kw})  # noqa: E731
+
+    def post(**kw):
+        return client.post("/api/config-jobs", json={"credential": login, **kw})
+
     assert post(server_serials=["S1"]).status_code == 422                        # nothing to do
     assert post(server_serials=[], ad_groups=GROUPS).status_code == 422
     assert post(server_serials=["S1", "S1"], ad_groups=GROUPS).status_code == 422
@@ -385,7 +397,6 @@ def test_exactly_ten_workers_and_rest_queue(env, monkeypatch):
 
 
 def test_verify_network_gives_up_at_once_on_wrong_password(fake):
-    from errors import AuthFailed
     _, addr = fake
     started = time.monotonic()
     with pytest.raises(AuthFailed):
@@ -395,7 +406,6 @@ def test_verify_network_gives_up_at_once_on_wrong_password(fake):
 
 
 def test_secure_mode_refuses_http_and_basic_fallback(fake, monkeypatch):
-    from errors import AuthFailed
     _, addr = fake
     monkeypatch.setattr(redfish_config, "INSECURE", False)
     assert secure_url("10.0.0.5:443") == "https://10.0.0.5:443"
@@ -468,7 +478,6 @@ def test_empty_ad_groups_clears_mappings(env):
 
 
 def test_ip_check_allows_own_ip_but_not_other_servers_or_sensors(env):
-    from models import Sensor
     eng, client = env
     add_server(eng, "S1", "127.0.0.1:1", 0)
     add_server(eng, "S2", "127.0.0.9:1", 1)
@@ -477,8 +486,11 @@ def test_ip_check_allows_own_ip_but_not_other_servers_or_sensors(env):
         s.commit()
     login = {"username": "a", "password": "b"}
     net = {"netmask": "255.255.255.0", "gateway": "127.0.0.254"}
-    post = lambda ip: client.post("/api/config-jobs", json={  # noqa: E731
-        "server_serials": ["S1"], "credential": login, "network": {"ip": ip, **net}})
+
+    def post(ip):
+        return client.post("/api/config-jobs", json={
+            "server_serials": ["S1"], "credential": login, "network": {"ip": ip, **net}})
+
     assert post("127.0.0.9").status_code == 409
     assert post("127.0.0.7").status_code == 409
     own = post("127.0.0.1")  # re-applying its own address is fine
@@ -525,7 +537,9 @@ class TestServerSearch:
     def test_matches_name_ip_serial_case_insensitive(self, env):
         eng, client = env
         self.seed(eng)
-        names = lambda q: [s["serial_number"] for s in client.get("/api/config/servers", params={"q": q}).json()["items"]]
+        def names(q):
+            items = client.get("/api/config/servers", params={"q": q}).json()["items"]
+            return [s["serial_number"] for s in items]
         assert names("sn-a") == ["SN-A1"]
         assert names("10.0.1") == ["SN-B2"]
         assert names("10.0.") == ["SN-A1", "SN-B2"]
@@ -548,7 +562,6 @@ class TestServerSearch:
         assert client.get("/api/config/servers", params={"q": "s", "limit": 101}).status_code == 422
 
     def test_requires_login(self, env):
-        import auth
         main.app.dependency_overrides.pop(auth.current_user, None)
         _, client = env
         assert client.get("/api/config/servers", params={"q": "a"}).status_code in (401, 403)
@@ -564,3 +577,16 @@ def test_jobs_carry_the_server_name(env):
     names = {j["id"]: j["server_name"] for j in client.get("/api/config-jobs").json()}
     assert names == {"j1": "S9", "j2": "GONE"}  # falls back to the serial when the server is deleted
     assert client.get("/api/config-jobs/j1").json()["server_name"] == "S9"
+
+
+@pytest.mark.parametrize("body", ["OK", "<html>done</html>"])
+def test_ok_accepts_a_2xx_answer_with_a_non_json_body(body):
+    class Resp:
+        status = 200
+        text = body
+
+        @property
+        def dict(self):
+            raise JsonDecodingError("not json")
+
+    assert redfish_config._ok(Resp(), "/x") == {}

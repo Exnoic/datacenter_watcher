@@ -5,12 +5,14 @@ import threading
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 
+import httpx
 import pytest
 
 sys.path.insert(0, str(Path(__file__).parent.parent / "mockup_servers"))
 import redfish_mockup as rm
 
 import redfish_api
+from errors import AuthFailed
 from faults import classify
 
 
@@ -64,7 +66,6 @@ def test_layout_follows_profile_schema(bmc):
 def test_canonical_ids_do_not_exist_on_idrac():
     _, httpd, addr = start("idrac9")
     try:
-        import httpx
         r = httpx.get(f"http://{addr}/redfish/v1/Systems/1", auth=("admin", "password"))
         assert r.status_code == 404
         r = httpx.get(f"http://{addr}/redfish/v1/Systems/System.Embedded.1",
@@ -92,7 +93,6 @@ def test_dead_psu_and_failed_fan_detected(bmc):
 
 
 def test_wrong_password(bmc):
-    from errors import AuthFailed
     _, _, addr = bmc
     old = redfish_api.BMC_PASSWORD
     redfish_api.BMC_PASSWORD = "nope"

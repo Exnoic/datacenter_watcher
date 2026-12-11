@@ -17,11 +17,12 @@ import logging
 import os
 import time
 from dataclasses import dataclass
+from http import HTTPStatus
 from typing import Any
 
-from redfish.rest.v1 import RetriesExhaustedError, ServerDownOrUnreachableError
+from redfish.rest.v1 import JsonDecodingError, RetriesExhaustedError, ServerDownOrUnreachableError
 
-from errors import AuthFailed, BadResponse, DeviceError, NotFound, Timeout, raise_for_status
+from errors import AuthFailed, BadResponse, DeviceError, NotFound, raise_for_status
 from redfish_api import BMC_CA_FILE, BMC_SCHEME, ROOT, _client, detect_vendor
 
 log = logging.getLogger(__name__)
@@ -84,10 +85,10 @@ def validate_network(net: Network) -> None:
 
 def _ok(resp, path: str) -> dict[str, Any]:
     """Accept any 2xx (PATCH/POST answer 200, 202 or 204) and return the JSON body if any."""
-    if 200 <= resp.status < 300:
+    if HTTPStatus.OK <= resp.status < HTTPStatus.MULTIPLE_CHOICES:
         try:
             return resp.dict if resp.text else {}
-        except Exception:
+        except (ValueError, JsonDecodingError):  # 2xx with a non-JSON body
             return {}
     raise_for_status(resp.status, path, resp.text)
     raise ConfigError(f"{path}: HTTP {resp.status}")  # raise_for_status passes only 200
@@ -95,7 +96,7 @@ def _ok(resp, path: str) -> dict[str, Any]:
 
 def _get(client, path: str) -> dict[str, Any]:
     resp = client.get(path)
-    if resp.status == 404:
+    if resp.status == HTTPStatus.NOT_FOUND:
         raise NotFound(path)
     raise_for_status(resp.status, path, resp.text)
     try:
@@ -252,8 +253,10 @@ def with_port(new_ip: str, old_address: str) -> str:
     return f"{prefix}{new_ip}{port}"
 
 
-def verify_network(address: str, username: str, password: str, expected: Network,
-                   timeout: float = 60.0, interval: float = 2.0) -> None:
+def verify_network(  # noqa: PLR0913 - credentials, target and polling knobs are all independent
+    address: str, username: str, password: str, expected: Network,
+    *, timeout: float = 60.0, interval: float = 2.0,
+) -> None:
     """Wait until the BMC answers at its new address and reports the new settings."""
     deadline = time.monotonic() + timeout
     last: Exception | None = None

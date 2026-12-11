@@ -26,8 +26,8 @@ from db import engine, get_servers_db
 from errors import DeviceError
 from faults import Faults, classify, is_rack_wide
 from models import Server, Temperature
-from thresholds import AlertRules, current_rules
 from redfish_api import get_server_snapshot
+from thresholds import AlertRules, current_rules
 
 log = logging.getLogger(__name__)
 
@@ -35,6 +35,7 @@ NORMAL_INTERVAL = 30.0
 FAST_INTERVAL = 5.0
 CONFIRM_POLLS = 3  # consecutive sightings before a fault is raised
 CLEAR_POLLS = 2  # consecutive misses before a raised fault is resolved
+SERVER_REFRESH_SECONDS = 10  # how often the server list is reloaded from the database
 SETTLE_SECONDS = 15.0  # stay fast this long after the last change
 
 
@@ -85,8 +86,9 @@ class Tracker:
 
 
 class Poller:
-    def __init__(
+    def __init__(  # noqa: PLR0913 - injectable seams so tests can fake time, the BMC and notifications
         self,
+        *,
         clock: Callable[[], float] = time.monotonic,
         observe_fn: Callable[[Server], Observation] = observe,
         record_fn: Callable[[Server, Observation], None] | None = None,
@@ -144,7 +146,8 @@ class Poller:
             return server_health_key(server)
         return f"server_fault:{server.serial_number}:{key}"
 
-    def _apply(self, server: Server, t: Tracker, obs: Observation, now: float) -> None:
+    def _present_faults(self, server: Server, t: Tracker, obs: Observation) -> tuple[dict[str, str], set[str]]:
+        """Faults seen this poll, plus keys to leave untouched (no trustworthy reading)."""
         present = dict(obs.faults)
         if not obs.reachable:
             present["unreachable"] = (
@@ -173,6 +176,10 @@ class Poller:
                     f"intake {obs.temperature:.1f} °C is above the {limit:g} °C limit"
                 )
         # disabled: the key is simply absent, so a raised alert resolves
+        return present, skip
+
+    def _apply(self, server: Server, t: Tracker, obs: Observation, now: float) -> None:
+        present, skip = self._present_faults(server, t, obs)
 
         for key, message in present.items():
             first = key not in t.seen
@@ -227,7 +234,7 @@ class PollerRunner:
 
     def tick(self) -> int:
         now = time.monotonic()
-        if now - self._loaded >= 10:
+        if now - self._loaded >= SERVER_REFRESH_SECONDS:
             with Session(engine) as session:
                 servers = list(get_servers_db(session, 0, 1000))
                 for s in servers:

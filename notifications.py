@@ -5,7 +5,6 @@ from sqlmodel import Session, col, select
 from db import engine
 from models import Notification
 
-
 # kind -> severity. Every kind is raised and resolved by the poller / health
 # check, so none of them can be resolved by hand.
 SEVERITY = {

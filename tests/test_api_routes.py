@@ -1,32 +1,7 @@
 import pytest
-from fastapi.testclient import TestClient
-from sqlmodel import Session, SQLModel, create_engine
 
-import db
 import main
 from errors import ConnectionFailed
-from models import Sensor, Server
-
-
-@pytest.fixture
-def client(tmp_path):
-    eng = create_engine(f"sqlite:///{tmp_path / 't.db'}")
-    SQLModel.metadata.create_all(eng)
-    with Session(eng) as s:
-        s.add(Server(serial_number="S1", name="srv", ip="1.2.3.4", model="m", health="OK",
-                     bios_version="1", manufacturer="Dell", power_state="On",
-                     processor_model="p", memory="1", rack=1, position=0))
-        s.add(Sensor(sensor_id="T1", ip="5.6.7.8", location="top", rack=1, position=0))
-        s.commit()
-
-    def override():
-        with Session(eng) as s:
-            yield s
-
-    main.app.dependency_overrides[db.get_session] = override
-    yield TestClient(main.app)  # no `with`: skips lifespan (scheduler, migrations)
-    main.app.dependency_overrides.clear()
-
 
 SNAPSHOT = {
     "health": "OK",
