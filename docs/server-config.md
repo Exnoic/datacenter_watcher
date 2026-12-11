@@ -38,8 +38,14 @@ Steps: `connect`, `access_groups` (if groups given), `network` + `verify` (if ne
 
 ## Security
 
-* **The API has no authentication yet.** Anyone who can reach the dashboard can use a stored credential to
-  change AD mappings and IPs on every server. Run it only on a trusted admin network until auth is added.
+* **Login is required for the whole API** (`/api/*` and `/rack/create_zone`) except `/api/auth/login`.
+  Passwords are scrypt-hashed; sessions are server-side, in an HttpOnly + SameSite=Strict cookie (Secure over https).
+  `POST /api/auth/login {username, password}` -> 200 `{username}` (401 wrong login, 429 + `Retry-After` after 5
+  failures in a minute), `POST /api/auth/logout` -> 204, `GET /api/auth/me` -> `{username}` or 401.
+  Sessions last 12 h. Mutating requests must be JSON.
+* First user: set `ADMIN_PASSWORD` (>= 12 chars, and optionally `ADMIN_USERNAME`, default `admin`) before the first
+  start; it is only used while no user exists, then remove it. Later: `python auth.py set-password <username>`
+  (creates or resets the user and signs it out everywhere).
 * Configuration writes require `https://` and session auth (no basic-auth fallback). `CONFIG_ALLOW_INSECURE=1`
   lifts both for lab/mock BMCs. Set `BMC_CA_FILE` to verify BMC certificates; without it a warning is logged
   and certificates are not verified.

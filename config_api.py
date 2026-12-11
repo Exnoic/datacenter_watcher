@@ -6,11 +6,12 @@ except /credentials/generate-password which returns a fresh random one.
 
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, HTTPException, Query, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, Field, StringConstraints, model_validator
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import col, select
 
+import auth
 import config_jobs
 import secrets_store
 from redfish_config import Network, host_of, validate_network
@@ -19,7 +20,7 @@ from db import SessionDep
 from models import AdTemplate, ConfigJob, Credential, Sensor, Server
 from passwordgen import DEFAULT_LENGTH, MAX_LENGTH, MIN_LENGTH, generate_password
 
-router = APIRouter(prefix="/api", tags=["server-config"])
+router = APIRouter(prefix="/api", tags=["server-config"], dependencies=[Depends(auth.current_user)])
 
 Role = Literal["Administrator", "Operator", "ReadOnly"]
 Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=128)]

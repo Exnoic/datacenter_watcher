@@ -4,11 +4,12 @@ from pathlib import Path
 from typing import Annotated
 
 from apscheduler.schedulers.background import BackgroundScheduler
-from fastapi import APIRouter, FastAPI, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from sqlmodel import col, select
 
+import auth
 import config_jobs
 import db
 from config_api import router as config_router
@@ -28,6 +29,7 @@ STATUS = {NotFound: 404, AuthFailed: 502, Timeout: 504, ConnectionFailed: 503}
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     create_db_and_tables()
+    auth.bootstrap_admin()
     config_jobs.start()
     scheduler = BackgroundScheduler()
     scheduler.add_job(
@@ -43,9 +45,9 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(lifespan=lifespan)
-api = APIRouter(prefix="/api")
+api = APIRouter(prefix="/api", dependencies=[Depends(auth.current_user)])
 
-@app.post("/rack/create_zone/{rack}")
+@app.post("/rack/create_zone/{rack}", dependencies=[Depends(auth.current_user)])
 async def create_zone(rack: int, session: SessionDep):
     return db.zone_creator_db(session, rack)
 
@@ -139,6 +141,7 @@ def device_error_handler(request: Request, exc: DeviceError):
         status_code=status, content={"error": type(exc).__name__, "detail": str(exc)}
     )
 
+app.include_router(auth.router)
 app.include_router(api)
 app.include_router(config_router)
 DASHBOARD_DIST = Path(__file__).parent / "dashboard" / "dist"

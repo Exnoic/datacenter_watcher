@@ -98,3 +98,24 @@ class ConfigJob(SQLModel, table=True):
     created_at: datetime = Field(default_factory=_now, sa_type=DateTime(timezone=True))
     started_at: datetime | None = Field(default=None, sa_type=DateTime(timezone=True))
     finished_at: datetime | None = Field(default=None, sa_type=DateTime(timezone=True))
+
+
+class AppUser(SQLModel, table=True):
+    """A dashboard login. The password is stored as a salted scrypt hash."""
+
+    __tablename__ = "app_user"
+
+    id: int | None = Field(default=None, primary_key=True)
+    username: str = Field(unique=True, index=True)
+    password_hash: str
+    created_at: datetime = Field(default_factory=_now, sa_type=DateTime(timezone=True))
+
+
+class AuthSession(SQLModel, table=True):
+    """A login session; only the SHA-256 of the cookie token is stored."""
+
+    __tablename__ = "auth_session"
+
+    token_hash: str = Field(primary_key=True)
+    user_id: int = Field(foreign_key="app_user.id", ondelete="CASCADE", index=True)
+    expires_at: datetime = Field(sa_type=DateTime(timezone=True))
