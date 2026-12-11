@@ -18,7 +18,7 @@ from typing import Any
 from sqlmodel import Session, col, select
 
 import db
-from bmc_config import BmcConfig, Network, verify_network, with_port
+from redfish_config import BmcConfig, Network, verify_network, with_port
 from errors import DeviceError
 from models import ConfigJob, Server
 

@@ -13,7 +13,7 @@ from sqlmodel import col, select
 
 import config_jobs
 import secrets_store
-from bmc_config import Network, validate_network
+from redfish_config import Network, validate_network
 from config_jobs import Login
 from db import SessionDep
 from models import AdTemplate, ConfigJob, Credential, Server
