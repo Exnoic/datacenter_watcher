@@ -7,7 +7,7 @@ import { SensorPanel } from "./SensorPanel";
 import { ServerPanel } from "./ServerPanel";
 
 export function Dashboard() {
-  const { servers, sensors, temps, error, refresh } = useDashboardData();
+  const { servers, sensors, temps, notifications, error, refresh } = useDashboardData();
   const [selection, setSelection] = useState<Selection>();
   const toggle = (next: Selection) =>
     setSelection((cur) => (cur?.kind === next.kind && cur.id === next.id ? undefined : next));
@@ -23,11 +23,11 @@ export function Dashboard() {
       {error && <p className="banner">Cannot reach the API: {error}</p>}
       <div className="summary">
         <Stat label="Servers" value={String(servers.length)} />
-        <Stat label="Need attention" value={String(unhealthy)} tone={unhealthy ? "bad" : undefined} />
+        <Stat label="Not OK" value={String(unhealthy)} tone={unhealthy ? "bad" : undefined} />
         <Stat label="Hottest intake" value={formatTemp(intake.length ? Math.max(...intake) : null)} />
         <Stat label="Room sensors" value={String(sensors.length)} />
       </div>
-      <Notifications />
+      <Notifications notifications={notifications} onResolved={refresh} />
       <div className={`layout${server || sensor ? " has-panel" : ""}`}>
         <RackView
           servers={servers}
