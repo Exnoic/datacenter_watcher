@@ -44,7 +44,7 @@ export function jsonResponse(body: unknown, status = 200): Response {
 
 export function makeSettings(overrides: Partial<AlertSettings> = {}): AlertSettings {
   return {
-    default_temp_threshold: 32, temperature_enabled: true, airflow_enabled: true, airflow_rise_delta: 3,
-    limits: { temp_threshold: [10, 60], airflow_rise_delta: [0.5, 20] }, ...overrides,
+    default_temp_threshold: 32, temperature_enabled: true, airflow_enabled: true, airflow_rise_delta: 3, temp_clear_margin: 1,
+    limits: { temp_threshold: [10, 60], airflow_rise_delta: [0.5, 20], temp_clear_margin: [0, 10] }, ...overrides,
   };
 }

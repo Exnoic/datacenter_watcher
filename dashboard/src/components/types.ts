@@ -68,7 +68,10 @@ export interface AlertSettings {
   temperature_enabled: boolean;
   airflow_enabled: boolean;
   airflow_rise_delta: number;
-  limits: { temp_threshold: [number, number]; airflow_rise_delta: [number, number] };
+  temp_clear_margin: number;
+  limits: {
+    temp_threshold: [number, number]; airflow_rise_delta: [number, number]; temp_clear_margin: [number, number];
+  };
 }
 export type AlertSettingsInput = Omit<AlertSettings, "limits">;
 

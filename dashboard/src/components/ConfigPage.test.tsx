@@ -5,8 +5,8 @@ import { ConfigPage } from "./ConfigPage";
 
 const tpl = { id: 5, name: "Ops", groups: [{ name: "dc-ops", role: "Operator" }] };
 const settings = {
-  default_temp_threshold: 32, temperature_enabled: true, airflow_enabled: true, airflow_rise_delta: 3,
-  limits: { temp_threshold: [10, 60], airflow_rise_delta: [0.5, 20] },
+  default_temp_threshold: 32, temperature_enabled: true, airflow_enabled: true, airflow_rise_delta: 3, temp_clear_margin: 1,
+  limits: { temp_threshold: [10, 60], airflow_rise_delta: [0.5, 20], temp_clear_margin: [0, 10] },
 };
 let posts: unknown[];
 let searches: string[];

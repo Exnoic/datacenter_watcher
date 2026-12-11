@@ -164,7 +164,11 @@ class Poller:
             skip.add("temperature")  # no reading: neither raise nor clear
         elif rules.temperature_enabled:
             limit = rules.threshold_for(server)
-            if obs.temperature > limit:
+            above = obs.temperature > limit
+            # Inside the clear band a raised alert is held, so a reading hovering at
+            # the limit doesn't raise and resolve it over and over.
+            held = "temperature" in t.confirmed and obs.temperature > limit - rules.temp_clear_margin
+            if above or held:
                 present["temperature"] = (
                     f"intake {obs.temperature:.1f} °C is above the {limit:g} °C limit"
                 )

@@ -55,6 +55,35 @@ def test_alert_resolves_after_cooling_and_follows_threshold_change():
     assert e.resolved == ["server_fault:S1:temperature"]
 
 
+def test_server_hovering_at_the_limit_does_not_flap():
+    """Regression: 3 polls above / 2 below the limit, repeated, raised and resolved six times each."""
+    e, s = Env(), server()
+    for _ in range(6):
+        for t in (32.1, 32.1, 32.1, 31.9, 31.9):
+            e.poll(s, hot(t))
+    assert e.sent == ["server_fault:S1:temperature"]
+    assert e.resolved == []
+
+
+def test_server_alert_resolves_once_below_the_band():
+    e, s = Env(), server()
+    raise_alert(e, s, 33.0)
+    e.poll(s, hot(31.5))
+    e.poll(s, hot(31.5))
+    assert e.resolved == []
+    e.poll(s, hot(30.5))
+    assert e.resolved == []
+    e.poll(s, hot(30.5))
+    assert e.resolved == ["server_fault:S1:temperature"]
+
+
+def test_band_does_not_raise_a_new_alert():
+    e, s = Env(), server()
+    for _ in range(10):
+        e.poll(s, hot(31.5))
+    assert e.sent == []
+
+
 def test_missing_reading_neither_raises_nor_clears():
     e, s = Env(), server()
     raise_alert(e, s, 40.0)
@@ -97,42 +126,91 @@ def engine(tmp_path, monkeypatch):
     return eng
 
 
-def test_sensor_temperature_alert_lifecycle(engine):
+def feed(s, engine, sensor, values, rules=None, states=None):
+    """One health-check pass per value, as the 30 s runner does."""
+    rules = rules or AlertRules()
+    states = {} if states is None else states
+    for v in values:
+        add_temps(s, sensor.sensor_id, [v])
+        health_check.sensor_temperature_alerts(s, [sensor], rules, states)
+    return states
+
+
+def test_sensor_alert_needs_three_readings_above_the_limit(engine):
     with Session(engine) as s:
         sensor = make_sensor("A", 1)
         s.add(sensor)
         s.commit()
-        key = "temperature:sensorA"
-        rules = AlertRules()
-
-        add_temps(s, "A", [31.0])
-        health_check.sensor_temperature_alerts(s, [sensor], rules)
-        assert notes(engine, key) == []
-
-        add_temps(s, "A", [33.0])
-        health_check.sensor_temperature_alerts(s, [sensor], rules)
-        n = notes(engine, key)
+        states = feed(s, engine, sensor, [33, 33])
+        assert notes(engine, "temperature:sensorA") == []
+        feed(s, engine, sensor, [33], states=states)
+        n = notes(engine, "temperature:sensorA")
         assert len(n) == 1 and n[0].kind == "temperature" and n[0].resolved_at is None
 
-        add_temps(s, "A", [None])  # offline: unchanged
-        health_check.sensor_temperature_alerts(s, [sensor], rules)
-        assert notes(engine, key)[0].resolved_at is None
 
-        sensor.temp_threshold = 35.0
-        add_temps(s, "A", [33.0])
-        health_check.sensor_temperature_alerts(s, [sensor], rules)
-        assert notes(engine, key)[0].resolved_at is not None
-
-
-def test_sensor_temperature_alert_disabled_resolves(engine):
+def test_sensor_alert_clears_only_below_the_band_and_after_two_readings(engine):
     with Session(engine) as s:
         sensor = make_sensor("A", 1)
         s.add(sensor)
         s.commit()
-        add_temps(s, "A", [40.0])
-        health_check.sensor_temperature_alerts(s, [sensor], AlertRules())
-        health_check.sensor_temperature_alerts(s, [sensor], AlertRules(temperature_enabled=False))
+        states = feed(s, engine, sensor, [33, 33, 33])
+        feed(s, engine, sensor, [31.5, 31.5, 31.5], states=states)  # inside the 1 °C band: held
+        assert notes(engine, "temperature:sensorA")[0].resolved_at is None
+        feed(s, engine, sensor, [30.9], states=states)
+        assert notes(engine, "temperature:sensorA")[0].resolved_at is None  # one reading is not enough
+        feed(s, engine, sensor, [30.9], states=states)
         assert notes(engine, "temperature:sensorA")[0].resolved_at is not None
+
+
+def test_sensor_hovering_at_the_limit_makes_one_alert_at_most(engine):
+    """Regression: 20 checks alternating 32.1/31.9 used to write 10 notification rows."""
+    with Session(engine) as s:
+        sensor = make_sensor("A", 1)
+        s.add(sensor)
+        s.commit()
+        feed(s, engine, sensor, [32.1, 31.9] * 10)
+        assert notes(engine, "temperature:sensorA") == []
+        # a real alert that then hovers is raised once and never re-raised
+        feed(s, engine, sensor, [33, 33, 33] + [32.1, 31.9] * 10)
+        assert len(notes(engine, "temperature:sensorA")) == 1
+        assert notes(engine, "temperature:sensorA")[0].resolved_at is None
+
+
+def test_sensor_offline_reading_changes_nothing(engine):
+    with Session(engine) as s:
+        sensor = make_sensor("A", 1)
+        s.add(sensor)
+        s.commit()
+        states = feed(s, engine, sensor, [33, 33, 33])
+        feed(s, engine, sensor, [None] * 5, states=states)
+        assert notes(engine, "temperature:sensorA")[0].resolved_at is None
+
+
+def test_sensor_own_limit_and_zero_margin(engine):
+    with Session(engine) as s:
+        sensor = make_sensor("A", 1)
+        sensor.temp_threshold = 35.0
+        s.add(sensor)
+        s.commit()
+        feed(s, engine, sensor, [34] * 5)
+        assert notes(engine, "temperature:sensorA") == []
+        rules = AlertRules(temp_clear_margin=0.0)
+        states = feed(s, engine, sensor, [36] * 3, rules=rules)
+        feed(s, engine, sensor, [35.0, 35.0], rules=rules, states=states)  # at the limit clears with no margin
+        assert notes(engine, "temperature:sensorA")[0].resolved_at is not None
+
+
+def test_sensor_temperature_alert_disabled_resolves_and_resets(engine):
+    with Session(engine) as s:
+        sensor = make_sensor("A", 1)
+        s.add(sensor)
+        s.commit()
+        states = feed(s, engine, sensor, [40] * 3)
+        feed(s, engine, sensor, [40], rules=AlertRules(temperature_enabled=False), states=states)
+        assert notes(engine, "temperature:sensorA")[0].resolved_at is not None
+        assert states == {}  # counters are dropped, so re-enabling starts the count again
+        feed(s, engine, sensor, [40, 40], states=states)
+        assert len(notes(engine, "temperature:sensorA")) == 1  # still only the old one: 2 < 3
 
 
 def test_airflow_rise_delta_and_enabled_are_configurable(engine):
@@ -152,12 +230,27 @@ def test_airflow_rise_delta_and_enabled_are_configurable(engine):
         assert notes(engine, key)[0].resolved_at is not None
 
 
+def test_airflow_disabled_raises_nothing_even_when_rising(engine):
+    with Session(engine) as s:
+        low, high = make_sensor("low", 1), make_sensor("high", 2)
+        s.add(low)
+        s.add(high)
+        s.commit()
+        add_temps(s, "low", [20, 22, 26])
+        add_temps(s, "high", [20, 20, 20])
+        health_check.air_flow_blocked([low, high], AlertRules(airflow_enabled=False))
+        assert notes(engine, "airflow:sensorlow:rack1") == []
+        health_check.air_flow_blocked([low, high], AlertRules())
+        assert len(notes(engine, "airflow:sensorlow:rack1")) == 1
+
+
 def test_load_rules_defaults_without_row_and_reads_row(engine):
     with Session(engine) as s:
         assert load_rules(s) == AlertRules()
-        s.add(AlertSettings(id=1, default_temp_threshold=28, airflow_rise_delta=2, airflow_enabled=False))
+        s.add(AlertSettings(id=1, default_temp_threshold=28, airflow_rise_delta=2, airflow_enabled=False,
+                            temp_clear_margin=0.5))
         s.commit()
-        assert load_rules(s) == AlertRules(28, True, False, 2)
+        assert load_rules(s) == AlertRules(28, True, False, 2, 0.5)
 
 
 # -- API -----------------------------------------------------------------------
@@ -237,21 +330,23 @@ def test_settings_defaults_and_update(client):
     assert body["default_temp_threshold"] == 32 and body["airflow_rise_delta"] == 3
     assert body["temperature_enabled"] and body["airflow_enabled"]
     new = {"default_temp_threshold": 30, "temperature_enabled": False, "airflow_enabled": True,
-           "airflow_rise_delta": 2.5}
+           "airflow_rise_delta": 2.5,
+           "temp_clear_margin": 2.0}
+    assert thresholds.current_rules() == AlertRules()  # primes the 5 s cache
     assert c.put("/api/settings", json=new).status_code == 200
     got = c.get("/api/settings").json()
     assert {k: got[k] for k in new} == new
-    assert thresholds.current_rules() == AlertRules(30, False, True, 2.5)
+    assert thresholds.current_rules() == AlertRules(30, False, True, 2.5, 2.0)  # saving drops the cache
 
 
 @pytest.mark.parametrize("patch", [
     {"default_temp_threshold": 5}, {"default_temp_threshold": 99}, {"airflow_rise_delta": 0},
-    {"airflow_rise_delta": 50}, {"temperature_enabled": "maybe"},
+    {"airflow_rise_delta": 50}, {"temp_clear_margin": -1}, {"temp_clear_margin": 11}, {"temperature_enabled": "maybe"},
 ])
 def test_settings_validate(client, patch):
     c, _ = client
     good = {"default_temp_threshold": 32, "temperature_enabled": True, "airflow_enabled": True,
-            "airflow_rise_delta": 3}
+            "airflow_rise_delta": 3, "temp_clear_margin": 1}
     assert c.put("/api/settings", json={**good, **patch}).status_code == 422
 
 

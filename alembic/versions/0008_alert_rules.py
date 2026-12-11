@@ -22,10 +22,12 @@ def upgrade() -> None:
         sa.Column("temperature_enabled", sa.Boolean(), nullable=False),
         sa.Column("airflow_enabled", sa.Boolean(), nullable=False),
         sa.Column("airflow_rise_delta", sa.Float(), nullable=False),
+        sa.Column("temp_clear_margin", sa.Float(), nullable=False),
         sa.CheckConstraint("id = 1", name="alert_settings_single_row"),
     )
     op.bulk_insert(settings, [{"id": 1, "default_temp_threshold": 32.0, "temperature_enabled": True,
-                               "airflow_enabled": True, "airflow_rise_delta": 3.0}])
+                               "airflow_enabled": True, "airflow_rise_delta": 3.0,
+                               "temp_clear_margin": 1.0}])
 
 
 def downgrade() -> None:

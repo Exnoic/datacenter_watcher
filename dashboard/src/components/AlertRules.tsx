@@ -10,6 +10,7 @@ export function AlertRules() {
   const [loadError, setLoadError] = useState<string>();
   const [threshold, setThreshold] = useState("");
   const [rise, setRise] = useState("");
+  const [margin, setMargin] = useState("");
   const [tempOn, setTempOn] = useState(true);
   const [airOn, setAirOn] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -20,6 +21,7 @@ export function AlertRules() {
     setSaved(s);
     setThreshold(String(s.default_temp_threshold));
     setRise(String(s.airflow_rise_delta));
+    setMargin(String(s.temp_clear_margin));
     setTempOn(s.temperature_enabled);
     setAirOn(s.airflow_enabled);
   }
@@ -33,15 +35,17 @@ export function AlertRules() {
     if (!saved) return;
     const limit = parseNumber(threshold);
     const delta = parseNumber(rise);
+    const clear = parseNumber(margin);
     const problem = checkRange(limit, saved.limits.temp_threshold, "Default limit")
+      ?? checkRange(clear, saved.limits.temp_clear_margin, "Clear margin")
       ?? checkRange(delta, saved.limits.airflow_rise_delta, "Airflow rise");
-    if (problem || limit === null || delta === null) { setError(problem); return; }
+    if (problem || limit === null || delta === null || clear === null) { setError(problem); return; }
     setBusy(true);
     setError(undefined);
     setMessage(undefined);
     try {
       fill(await saveSettings({
-        default_temp_threshold: limit, airflow_rise_delta: delta,
+        default_temp_threshold: limit, airflow_rise_delta: delta, temp_clear_margin: clear,
         temperature_enabled: tempOn, airflow_enabled: airOn,
       }));
       setMessage("Alert rules saved. They apply from the next poll.");
@@ -58,6 +62,9 @@ export function AlertRules() {
           <label><input type="checkbox" checked={tempOn} onChange={(e) => { setTempOn(e.target.checked); }} /> High temperature alerts (servers and room sensors)</label>
           <label>Default limit (°C), used by every device without its own limit
             <input type="number" step="0.5" value={threshold} onChange={(e) => { setThreshold(e.target.value); }} />
+          </label>
+          <label>Clear margin (°C): an alert resolves once the reading is this far below its limit
+            <input type="number" step="0.5" value={margin} onChange={(e) => { setMargin(e.target.value); }} />
           </label>
           <label><input type="checkbox" checked={airOn} onChange={(e) => { setAirOn(e.target.checked); }} /> Airflow blockage alerts</label>
           <label>Airflow alert when a sensor rises by (°C in one minute)

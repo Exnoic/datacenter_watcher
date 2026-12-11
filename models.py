@@ -135,3 +135,5 @@ class AlertSettings(SQLModel, table=True):
     temperature_enabled: bool = Field(default=True)
     airflow_enabled: bool = Field(default=True)
     airflow_rise_delta: float = Field(default=3.0)
+    # An alert resolves only once the reading is this far below its limit (stops flapping).
+    temp_clear_margin: float = Field(default=1.0)

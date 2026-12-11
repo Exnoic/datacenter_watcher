@@ -33,7 +33,7 @@ from notifications import is_auto_managed, resolve_notification
 from poller import PollerRunner
 from redfish_api import get_server_snapshot
 from schemas import LiveSensors
-from thresholds import MAX_RISE, MAX_THRESHOLD, MIN_RISE, MIN_THRESHOLD, load_rules
+from thresholds import MAX_MARGIN, MAX_RISE, MAX_THRESHOLD, MIN_MARGIN, MIN_RISE, MIN_THRESHOLD, load_rules
 
 STATUS = {NotFound: 404, AuthFailed: 502, Timeout: 504, ConnectionFailed: 503}
 
@@ -110,7 +110,8 @@ def server_sensors(session: SessionDep, server_id: str):
 
 def _settings_out(session: SessionDep) -> dict:
     return {**asdict(load_rules(session)), "limits": {
-        "temp_threshold": [MIN_THRESHOLD, MAX_THRESHOLD], "airflow_rise_delta": [MIN_RISE, MAX_RISE]}}
+        "temp_threshold": [MIN_THRESHOLD, MAX_THRESHOLD], "airflow_rise_delta": [MIN_RISE, MAX_RISE],
+        "temp_clear_margin": [MIN_MARGIN, MAX_MARGIN]}}
 
 @api.get("/settings")
 def get_settings(session: SessionDep):

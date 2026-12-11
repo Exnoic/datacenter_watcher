@@ -9,7 +9,15 @@ from sqlmodel import Session, col, select
 from health_check import airflow_key
 from models import AlertSettings, Notification, Sensor, Server
 from poller import server_health_key
-from thresholds import MAX_RISE, MAX_THRESHOLD, MIN_RISE, MIN_THRESHOLD, invalidate_cache
+from thresholds import (
+    MAX_MARGIN,
+    MAX_RISE,
+    MAX_THRESHOLD,
+    MIN_MARGIN,
+    MIN_RISE,
+    MIN_THRESHOLD,
+    invalidate_cache,
+)
 
 Label = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
 
@@ -132,6 +140,7 @@ class SettingsUpdate(BaseModel):
     temperature_enabled: bool
     airflow_enabled: bool
     airflow_rise_delta: Annotated[float, Field(ge=MIN_RISE, le=MAX_RISE, allow_inf_nan=False)]
+    temp_clear_margin: Annotated[float, Field(ge=MIN_MARGIN, le=MAX_MARGIN, allow_inf_nan=False)]
 
 
 def save_settings(session: Session, update: SettingsUpdate) -> AlertSettings:

@@ -10,6 +10,8 @@ from models import AlertSettings, Sensor, Server
 
 MIN_THRESHOLD = 10.0
 MAX_THRESHOLD = 60.0
+MIN_MARGIN = 0.0
+MAX_MARGIN = 10.0
 MIN_RISE = 0.5
 MAX_RISE = 20.0
 CACHE_SECONDS = 5.0
@@ -21,6 +23,7 @@ class AlertRules:
     temperature_enabled: bool = True
     airflow_enabled: bool = True
     airflow_rise_delta: float = 3.0
+    temp_clear_margin: float = 1.0
 
     def threshold_for(self, device: Server | Sensor) -> float:
         own = device.temp_threshold
@@ -32,7 +35,7 @@ def load_rules(session: Session) -> AlertRules:
     if row is None:
         return AlertRules()
     return AlertRules(row.default_temp_threshold, row.temperature_enabled,
-                      row.airflow_enabled, row.airflow_rise_delta)
+                      row.airflow_enabled, row.airflow_rise_delta, row.temp_clear_margin)
 
 
 _cache: tuple[float, AlertRules] | None = None
