@@ -20,7 +20,7 @@ from dataclasses import dataclass
 from http import HTTPStatus
 from typing import Any
 
-from redfish.rest.v1 import RetriesExhaustedError, ServerDownOrUnreachableError
+from redfish.rest.v1 import JsonDecodingError, RetriesExhaustedError, ServerDownOrUnreachableError
 
 from errors import AuthFailed, BadResponse, DeviceError, NotFound, raise_for_status
 from redfish_api import BMC_CA_FILE, BMC_SCHEME, ROOT, _client, detect_vendor
@@ -88,7 +88,7 @@ def _ok(resp, path: str) -> dict[str, Any]:
     if HTTPStatus.OK <= resp.status < HTTPStatus.MULTIPLE_CHOICES:
         try:
             return resp.dict if resp.text else {}
-        except ValueError:  # 2xx with a non-JSON body
+        except (ValueError, JsonDecodingError):  # 2xx with a non-JSON body
             return {}
     raise_for_status(resp.status, path, resp.text)
     raise ConfigError(f"{path}: HTTP {resp.status}")  # raise_for_status passes only 200

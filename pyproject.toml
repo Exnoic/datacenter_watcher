@@ -30,6 +30,9 @@ line-length = 120  # existing code already wraps at ~120; default 88 would flag 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "BLE", "S", "SIM", "C90", "PLR", "PLC0415", "ERA", "T20"]
 
+[tool.ruff.lint.isort]
+known-third-party = ["alembic"]  # the repo's own alembic/ directory would otherwise make it first-party
+
 [tool.ruff.lint.mccabe]
 max-complexity = 10
 
@@ -41,7 +44,7 @@ max-complexity = 10
 "mockup_servers/bmc_config.py" = ["E501"]  # verbatim vendor message catalogue
 # standalone CLI simulators: printing is their UI, they bind 0.0.0.0 on purpose, and random is simulation noise
 "mockup_servers/**" = [
-    "T201", "S104", "S311", "S105", "S106",
+    "T201", "S104", "S311",
     # %-formatting is kept for the fixed-width table output and mirrors the vendor strings it fakes
     "UP031",
     # simulated BMC/sensor HTTP handlers are long route/attribute dispatch tables mirroring vendor behaviour

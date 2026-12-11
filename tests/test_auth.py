@@ -165,7 +165,8 @@ def test_overall_per_username_and_per_ip_limits(env, monkeypatch):
     assert login(TestClient(main.app, client=("198.51.100.99", 1)), "bad").status_code == 429
     monkeypatch.setattr(auth, "MAX_PER_USER", 100)
     monkeypatch.setattr(auth, "MAX_PER_IP", 2)
-    login(client, "bad", "a"); login(client, "bad", "b")  # noqa: E702
+    login(client, "bad", "a")
+    login(client, "bad", "b")
     assert login(client, "bad", "c").status_code == 429
 
 

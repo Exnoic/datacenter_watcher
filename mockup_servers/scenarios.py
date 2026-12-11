@@ -69,7 +69,7 @@ class Scenario:
         cfg.pop("description", None)
         for k, v in (overrides or {}).items():
             if k not in cfg:
-                raise ValueError("unknown field '{}' (allowed: {})".format(k, ", ".join(sorted(cfg))))
+                raise ValueError(f"unknown field '{k}' (allowed: {', '.join(sorted(cfg))})")
             if k in ("servers", "sensors"):
                 if not isinstance(v, list) or not all(isinstance(i, int) and i >= 1 for i in v):
                     raise ValueError(f"'{k}' must be a list of 1-based numbers")

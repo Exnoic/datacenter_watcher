@@ -67,10 +67,10 @@ def summarize(thermal):
         if st["Health"] == "OK":
             continue
         if st["State"] != "Enabled":
-            bad.append("{} OFFLINE".format(t["Name"]))
+            bad.append(f"{t['Name']} OFFLINE")
         else:
             v = t.get("ReadingCelsius", t.get("Reading"))
-            bad.append("{}={} {}".format(t["Name"], v, st["Health"].upper()))
+            bad.append(f"{t['Name']}={v} {st['Health'].upper()}")
     return {
         "inlet": fmt(pick("Inlet")),
         "exhaust": fmt(pick("Exhaust")),

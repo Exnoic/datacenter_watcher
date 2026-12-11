@@ -179,7 +179,7 @@ class Probe:
         self.timeout_seconds = timeout_seconds
         self.error_rate = round(min(1.0, base_error_rate * self.p["error_mult"]), 4)
         self.serial = "%s-%06d" % (model.split()[1], prng.randint(0, 999999))
-        self.mac = "02:{:02x}:{:02x}:{:02x}:{:02x}:{:02x}".format(*tuple(prng.randint(0, 255) for _ in range(5)))
+        self.mac = "02:" + ":".join(f"{prng.randint(0, 255):02x}" for _ in range(5))
         self.firmware = "%d.%d.%d" % (prng.randint(1, 4), prng.randint(0, 9), prng.randint(0, 30))
         self.uuid = str(uuid.UUID(int=prng.getrandbits(128)))
         self.thresholds = dict(DEFAULT_THRESHOLDS[personality])
@@ -300,8 +300,8 @@ class Probe:
         if rec["state"] == "offline":
             alarms.append({"code": "PROBE_OFFLINE", "message": "No response from probe element"})
         if rec["level"] in ("warning", "alarm"):
-            alarms.append({"code": "TEMP_{}".format(rec["level"].upper()),
-                           "message": "Temperature {:.2f} C outside {} range".format(rec["celsius"], rec["level"])})
+            alarms.append({"code": f"TEMP_{rec['level'].upper()}",
+                           "message": f"Temperature {rec['celsius']:.2f} C outside {rec['level']} range"})
         if self.stuck_for > 0:
             # A real device wouldn't know; expose it only via the mockup endpoint.
             pass
@@ -332,8 +332,8 @@ class Probe:
             "stuck_samples_left": self.stuck_for,
             "offline_samples_left": self.offline_for,
             "stats": self.stats,
-            "hint": "POST /api/v1/mockup {{\"error_rate\": 0.5}}; header 'X-Mockup-Error: <kind>' "
-                    "forces an error (kinds: {}, none)".format(", ".join(k for k, _ in ERROR_KINDS)),
+            "hint": "POST /api/v1/mockup {\"error_rate\": 0.5}; header 'X-Mockup-Error: <kind>' "
+                    f"forces an error (kinds: {', '.join(k for k, _ in ERROR_KINDS)}, none)",
         }
 
 

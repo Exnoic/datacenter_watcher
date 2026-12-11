@@ -3,12 +3,12 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Annotated
 
+from alembic import command
 from alembic.config import Config
 from fastapi import Depends
 from sqlalchemy import and_, func, literal_column
 from sqlmodel import Session, col, create_engine, select
 
-from alembic import command
 from models import Sensor, Server, Temperature
 
 DATABASE_URL = os.environ.get(

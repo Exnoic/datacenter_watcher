@@ -303,10 +303,10 @@ def _checked_network(session: Session, body: JobRequest) -> dict:
     return body.network.model_dump()
 
 
-def _login_for(session: Session, body: JobRequest, request: dict) -> Login:
-    """The BMC login to use; a stored credential is decrypted and its id recorded on the request."""
+def _login_for(session: Session, body: JobRequest) -> tuple[Login, int | None]:
+    """The BMC login to use, and the stored credential id it came from (None for inline credentials)."""
     if not isinstance(body.credential, CredentialRef):
-        return Login(body.credential.username, body.credential.password)
+        return Login(body.credential.username, body.credential.password), None
     stored = session.get(Credential, body.credential.credential_id)
     if stored is None:
         raise HTTPException(404, "Unknown credential")
@@ -314,8 +314,7 @@ def _login_for(session: Session, body: JobRequest, request: dict) -> Login:
         login = Login(stored.username, secrets_store.decrypt(stored.password_enc))
     except secrets_store.SecretsError as error:
         raise HTTPException(503, str(error)) from error
-    request["credential_id"] = stored.id
-    return login
+    return login, stored.id
 
 
 @router.post("/config-jobs", status_code=202)
@@ -328,7 +327,9 @@ def create_jobs(session: SessionDep, body: JobRequest):
     request: dict = {"ad_groups": _ad_groups_for(session, body)}
     if body.network:
         request["network"] = _checked_network(session, body)
-    login = _login_for(session, body, request)
+    login, credential_id = _login_for(session, body)
+    if credential_id is not None:
+        request["credential_id"] = credential_id
 
     try:
         jobs = config_jobs.submit_all(session, body.server_serials, login, request)

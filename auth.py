@@ -235,4 +235,4 @@ if __name__ == "__main__":
         sys.exit("Passwords differ")
     with Session(db.engine) as s:
         set_password(s, sys.argv[2], new)
-    sys.stdout.write("Password set; existing sessions for this user are signed out.\n")
+    print("Password set; existing sessions for this user are signed out.")  # noqa: T201 - CLI output

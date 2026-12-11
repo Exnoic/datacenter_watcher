@@ -4,6 +4,7 @@ import time
 import pytest
 from cryptography.fernet import Fernet
 from fastapi.testclient import TestClient
+from redfish.rest.v1 import JsonDecodingError
 from sqlmodel import Session, SQLModel, create_engine, select
 
 import auth
@@ -316,7 +317,10 @@ def test_submit_validation(env):
     add_server(eng, "S1", "127.0.0.1:1", 0)
     add_server(eng, "S2", "127.0.0.9:1", 1)
     login = {"username": "a", "password": "b"}
-    post = lambda **kw: client.post("/api/config-jobs", json={"credential": login, **kw})  # noqa: E731
+
+    def post(**kw):
+        return client.post("/api/config-jobs", json={"credential": login, **kw})
+
     assert post(server_serials=["S1"]).status_code == 422                        # nothing to do
     assert post(server_serials=[], ad_groups=GROUPS).status_code == 422
     assert post(server_serials=["S1", "S1"], ad_groups=GROUPS).status_code == 422
@@ -482,8 +486,11 @@ def test_ip_check_allows_own_ip_but_not_other_servers_or_sensors(env):
         s.commit()
     login = {"username": "a", "password": "b"}
     net = {"netmask": "255.255.255.0", "gateway": "127.0.0.254"}
-    post = lambda ip: client.post("/api/config-jobs", json={  # noqa: E731
-        "server_serials": ["S1"], "credential": login, "network": {"ip": ip, **net}})
+
+    def post(ip):
+        return client.post("/api/config-jobs", json={
+            "server_serials": ["S1"], "credential": login, "network": {"ip": ip, **net}})
+
     assert post("127.0.0.9").status_code == 409
     assert post("127.0.0.7").status_code == 409
     own = post("127.0.0.1")  # re-applying its own address is fine
@@ -570,3 +577,16 @@ def test_jobs_carry_the_server_name(env):
     names = {j["id"]: j["server_name"] for j in client.get("/api/config-jobs").json()}
     assert names == {"j1": "S9", "j2": "GONE"}  # falls back to the serial when the server is deleted
     assert client.get("/api/config-jobs/j1").json()["server_name"] == "S9"
+
+
+@pytest.mark.parametrize("body", ["OK", "<html>done</html>"])
+def test_ok_accepts_a_2xx_answer_with_a_non_json_body(body):
+    class Resp:
+        status = 200
+        text = body
+
+        @property
+        def dict(self):
+            raise JsonDecodingError("not json")
+
+    assert redfish_config._ok(Resp(), "/x") == {}

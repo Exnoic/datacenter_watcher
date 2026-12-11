@@ -414,7 +414,7 @@ class MockServer:
 
         # Voltages
         for sid, nominal in (("Volt12V", 12.0), ("Volt5V", 5.0), ("Volt3V3", 3.3)):
-            add(sid=sid, name="System Board {}V".format(f"{nominal:g}"), kind="voltage",
+            add(sid=sid, name=f"System Board {nominal:g}V", kind="voltage",
                 context="VoltageRegulator", units="V", base=nominal * prng.uniform(0.99, 1.01),
                 off_base=0 if nominal != 3.3 else 3.3, noise=nominal * 0.004 * nm,
                 thresholds={"UpperCaution": nominal * 1.05, "UpperCritical": nominal * 1.1,
@@ -503,8 +503,8 @@ class MockServer:
             "SessionService": {"@odata.id": "/redfish/v1/SessionService"},
             **({"AccountService": {"@odata.id": "/redfish/v1/AccountService"}} if self.config else {}),
             "Links": {"Sessions": {"@odata.id": "/redfish/v1/SessionService/Sessions"}},
-            **({"Oem": {self.profile["oem"]: {"@odata.type": "#{}.v1_0_0.{}ServiceExt".format(
-                self.profile["oem"], self.profile["oem"])}}} if self.profile else {}),
+            **({"Oem": {oem: {"@odata.type": f"#{oem}.v1_0_0.{oem}ServiceExt"}}}
+               if (oem := (self.profile or {}).get("oem")) else {}),
         }
 
     @staticmethod
@@ -821,9 +821,9 @@ class MockServer:
             "scenario_heat_c": round(self.extra_heat(), 2),
             "uptime_seconds": int(time.time() - self.boot_time),
             "stats": self.stats,
-            "hint": "POST /mockup/config {{\"error_rate\": 0.5}} to change error rate; "
+            "hint": "POST /mockup/config {\"error_rate\": 0.5} to change error rate; "
                     "send header 'X-Mockup-Error: <kind>' to force an error "
-                    "(kinds: {})".format(", ".join(k for k, _ in ERROR_KINDS)),
+                    f"(kinds: {', '.join(k for k, _ in ERROR_KINDS)})",
         }
 
 

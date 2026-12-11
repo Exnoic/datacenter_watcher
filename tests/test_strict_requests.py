@@ -2,8 +2,6 @@
 
 import pytest
 
-from tests.test_api_routes import client  # noqa: F401  (fixture)
-
 SETTINGS = {
     "default_temp_threshold": 30.0, "temperature_enabled": True, "airflow_enabled": True,
     "airflow_rise_delta": 5.0, "temp_clear_margin": 1.0,
@@ -23,11 +21,11 @@ SETTINGS = {
     ("put", "/api/settings", {**SETTINGS, "default_temp_threshold": "30"}),
     ("put", "/api/settings", {**SETTINGS, "extra": 1}),
 ])
-def test_wrong_types_and_unknown_fields_are_rejected(client, method, url, body):  # noqa: F811
+def test_wrong_types_and_unknown_fields_are_rejected(client, method, url, body):
     assert getattr(client, method)(url, json=body).status_code == 422
 
 
-def test_real_json_types_are_still_accepted(client):  # noqa: F811
+def test_real_json_types_are_still_accepted(client):
     moved = {"name": "renamed", "rack": 2, "position": 1, "zone": 0}
     assert client.patch("/api/servers/S1", json=moved).status_code == 200
     assert client.patch("/api/sensors/T1", json={"location": "bottom", "zone": 1}).status_code == 200
@@ -37,7 +35,7 @@ def test_real_json_types_are_still_accepted(client):  # noqa: F811
     assert client.put("/api/servers/temp-threshold", json={"ids": ["S1"], "threshold": None}).status_code == 200
 
 
-def test_config_bodies_are_strict(client):  # noqa: F811
+def test_config_bodies_are_strict(client):
     assert client.post("/api/credentials/generate-password", json={"length": "20"}).status_code == 422
     assert client.post("/api/credentials/generate-password", json={"symbols": "yes"}).status_code == 422
     assert client.post("/api/credentials/generate-password", json={"length": 20, "symbols": False}).status_code == 200
