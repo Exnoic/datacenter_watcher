@@ -42,3 +42,18 @@ export type Notification = {
   created_at: string;
   resolved_at: string | null;
 };
+
+export type LatestReading = { id: string; value: number | null; timestamp: string };
+export type LatestTemperatures = { servers: LatestReading[]; sensors: LatestReading[] };
+export type HistoryPoint = { timestamp: string; value: number | null };
+
+// Mirrors schemas.py. state "UnavailableOffline" means "no data", not "broken".
+export type Status = { state: string | null; health: string | null };
+
+export type LiveSensors = {
+  health: string;
+  temperatures: { name: string; celsius: number | null; context: string | null; status: Status }[];
+  fans: { name: string; reading: number | null; units: string | null; status: Status }[];
+  power_supplies: { name: string; output_watts: number | null; status: Status }[];
+  redundancy: { name: string; mode: string | null; status: Status }[];
+};
