@@ -7,7 +7,7 @@ except /credentials/generate-password which returns a fresh random one.
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
-from pydantic import BaseModel, Field, StringConstraints, model_validator
+from pydantic import Field, StringConstraints, model_validator
 from sqlalchemy import or_
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, col, select
@@ -15,6 +15,7 @@ from sqlmodel import Session, col, select
 import auth
 import config_jobs
 import secrets_store
+from api_models import StrictModel
 from config_jobs import Login
 from db import SessionDep
 from models import AdTemplate, ConfigJob, Credential, Sensor, Server
@@ -33,7 +34,7 @@ GroupName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1
                                              pattern=r"^[^\x00-\x1f\x7f]+$")]
 
 
-class AdGroup(BaseModel):
+class AdGroup(StrictModel):
     name: GroupName
     role: Role
 
@@ -80,13 +81,13 @@ def search_servers(
 # -- credentials ---------------------------------------------------------------
 
 
-class CredentialIn(BaseModel):
+class CredentialIn(StrictModel):
     name: Name
     username: Name
     password: Annotated[str, Field(min_length=1, max_length=128)]
 
 
-class CredentialUpdate(BaseModel):
+class CredentialUpdate(StrictModel):
     name: Name | None = None
     username: Name | None = None
     password: Annotated[str, Field(min_length=1, max_length=128)] | None = None
@@ -153,7 +154,7 @@ def delete_credential(session: SessionDep, credential_id: int):
     return Response(status_code=204)
 
 
-class GenerateRequest(BaseModel):
+class GenerateRequest(StrictModel):
     length: Annotated[int, Field(ge=MIN_LENGTH, le=MAX_LENGTH)] = DEFAULT_LENGTH
     symbols: bool = True
 
@@ -167,7 +168,7 @@ def generate(body: GenerateRequest | None = None):
 # -- AD templates -----------------------------------------------------------------
 
 
-class TemplateIn(BaseModel):
+class TemplateIn(StrictModel):
     name: Name
     groups: Annotated[list[AdGroup], Field(max_length=64)]
 
@@ -221,22 +222,22 @@ def delete_template(session: SessionDep, template_id: int):
 # -- jobs ---------------------------------------------------------------------------
 
 
-class CredentialRef(BaseModel):
+class CredentialRef(StrictModel):
     credential_id: int
 
 
-class CredentialLogin(BaseModel):
+class CredentialLogin(StrictModel):
     username: Name
     password: Annotated[str, Field(min_length=1, max_length=128)]
 
 
-class NetworkIn(BaseModel):
+class NetworkIn(StrictModel):
     ip: str
     netmask: str
     gateway: str
 
 
-class JobRequest(BaseModel):
+class JobRequest(StrictModel):
     server_serials: Annotated[list[str], Field(min_length=1, max_length=500)]
     credential: CredentialRef | CredentialLogin
     # None = leave AD mappings alone; [] = remove all mappings

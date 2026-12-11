@@ -2,10 +2,11 @@
 
 from typing import Annotated
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import Field, StringConstraints
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, col, select
 
+from api_models import StrictModel
 from health_check import airflow_key
 from models import AlertSettings, Notification, Sensor, Server
 from poller import server_health_key
@@ -32,18 +33,16 @@ Slot = Annotated[int, Field(ge=0, le=999)]
 Zone = Annotated[int, Field(ge=0, le=999)]
 
 
-class ServerUpdate(BaseModel):
+class ServerUpdate(StrictModel):
     """Omitted or null fields are left unchanged."""
-    model_config = ConfigDict(extra="forbid")
     name: Label | None = None
     rack: Rack | None = None
     position: Slot | None = None
     zone: Zone | None = None
 
 
-class SensorUpdate(BaseModel):
+class SensorUpdate(StrictModel):
     """Omitted or null fields are left unchanged."""
-    model_config = ConfigDict(extra="forbid")
     location: Label | None = None
     rack: Rack | None = None
     position: Slot | None = None
@@ -110,9 +109,8 @@ def update_sensor(session: Session, sensor_id: str, update: SensorUpdate) -> Sen
     return sensor
 
 
-class ThresholdUpdate(BaseModel):
+class ThresholdUpdate(StrictModel):
     """Sets the temperature limit of every listed device; a null threshold restores the default."""
-    model_config = ConfigDict(extra="forbid")
     ids: Annotated[list[str], Field(min_length=1, max_length=1000)]
     threshold: Annotated[float, Field(ge=MIN_THRESHOLD, le=MAX_THRESHOLD, allow_inf_nan=False)] | None
 
@@ -134,8 +132,7 @@ def set_temp_threshold(session: Session, table: type[Server] | type[Sensor],
     return []
 
 
-class SettingsUpdate(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+class SettingsUpdate(StrictModel):
     default_temp_threshold: Annotated[float, Field(ge=MIN_THRESHOLD, le=MAX_THRESHOLD, allow_inf_nan=False)]
     temperature_enabled: bool
     airflow_enabled: bool

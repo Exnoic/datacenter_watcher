@@ -29,10 +29,11 @@ from typing import Annotated
 from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Cookie, Depends, HTTPException, Request, Response
-from pydantic import BaseModel, Field
+from pydantic import Field
 from sqlmodel import Session, col, select
 
 import db
+from api_models import StrictModel
 from db import SessionDep
 from models import AppUser, AuthSession
 
@@ -177,7 +178,7 @@ CurrentUser = Annotated[AppUser, Depends(current_user)]
 router = APIRouter(prefix="/api/auth", tags=["auth"], dependencies=[Depends(same_origin)])
 
 
-class LoginRequest(BaseModel):
+class LoginRequest(StrictModel):
     username: Annotated[str, Field(min_length=1, max_length=128)]
     password: Annotated[str, Field(min_length=1, max_length=256)]
 
