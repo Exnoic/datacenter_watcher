@@ -3,11 +3,14 @@ import { toMessage } from "../api";
 import { listCredentials, listTemplates, submitJobs } from "../config/configApi";
 import type { AdTemplate, ConfigJobRequest, CredentialChoice, ServerHit, StoredCredential } from "../config/types";
 import { useJobs } from "../config/useJobs";
-import { useServerSearch } from "../config/useServerSearch";
+import { toggled } from "../config/selection";
 import { validateNetwork } from "../config/validation";
+import { AlertRules } from "./AlertRules";
 import { CredentialStore } from "./CredentialStore";
 import { JobList } from "./JobList";
+import { ServerPicker } from "./ServerPicker";
 import { TemplateManager } from "./TemplateManager";
+import { ThresholdBulk } from "./ThresholdBulk";
 
 type CredMode = "manual" | "stored";
 
@@ -17,8 +20,6 @@ export function ConfigPage() {
   const [loadError, setLoadError] = useState<string>();
   const { jobs, error: jobsError, refresh: refreshJobs } = useJobs();
 
-  const [filter, setFilter] = useState("");
-  // Selected servers are kept whole, so they stay visible whatever the current search shows.
   const [selected, setSelected] = useState<ReadonlyMap<string, ServerHit>>(new Map());
   const [credMode, setCredMode] = useState<CredMode>("manual");
   const [username, setUsername] = useState("");
@@ -46,19 +47,6 @@ export function ConfigPage() {
     reloadCreds();
     reloadTemplates();
   }, [reloadCreds, reloadTemplates]);
-
-  const query = filter.trim();
-  // Nothing is listed until the user types: the server table can hold thousands of rows.
-  const { hits, hasMore, searching, error: searchError } = useServerSearch(query);
-  const toggle = (server: ServerHit) => {
-    setSelected((cur) => {
-      const next = new Map(cur);
-      if (!next.delete(server.serial_number)) next.set(server.serial_number, server);
-      return next;
-    });
-  };
-  const selectedServers = [...selected.values()];
-  const unselectedHits = hits.filter((s) => !selected.has(s.serial_number));
 
   const netErrors = changeNet ? validateNetwork({ ip, gateway, netmask }) : [];
   const netNeedsSingle = changeNet && selected.size > 1;
@@ -96,39 +84,7 @@ export function ConfigPage() {
       <h2>Server configuration</h2>
       {loadError && <p className="banner">Cannot load data: {loadError}</p>}
       <form className="edit" onSubmit={(e) => void onSubmit(e)}>
-        <fieldset>
-          <legend>Servers ({selected.size} selected)</legend>
-          <label>Search servers by name, IP or serial
-            <input value={filter} onChange={(e) => { setFilter(e.target.value); }} />
-          </label>
-          {selectedServers.length > 0 && (
-            <ul className="server-pick" aria-label="Selected servers">
-              {selectedServers.map((s) => (
-                <li key={s.serial_number}>
-                  <label>
-                    <input type="checkbox" checked onChange={() => { toggle(s); }} /> {s.name} <span className="muted">{s.ip}</span>
-                  </label>
-                </li>
-              ))}
-            </ul>
-          )}
-          {query === "" && <p className="muted">Type to search servers.</p>}
-          {searching && <p className="muted" role="status">Searching…</p>}
-          {searchError && <p className="banner">Search failed: {searchError}</p>}
-          {query !== "" && !searching && !searchError && unselectedHits.length === 0 && (
-            <p className="muted">{hits.length === 0 ? "No servers match." : "No other servers match."}</p>
-          )}
-          <ul className="server-pick" aria-label="Search results">
-            {unselectedHits.map((s) => (
-              <li key={s.serial_number}>
-                <label>
-                  <input type="checkbox" checked={false} onChange={() => { toggle(s); }} /> {s.name} <span className="muted">{s.ip}</span>
-                </label>
-              </li>
-            ))}
-          </ul>
-          {hasMore && <p className="muted">More servers match. Narrow the search to see them.</p>}
-        </fieldset>
+        <ServerPicker legend="Servers" selected={selected} onToggle={(s) => { setSelected((cur) => toggled(cur, s)); }} />
 
         <fieldset>
           <legend>BMC login</legend>
@@ -194,6 +150,10 @@ export function ConfigPage() {
         {message && <p className="all-clear">{message}</p>}
         <button type="submit" disabled={!canSubmit}>Apply configuration</button>
       </form>
+
+      <AlertRules />
+
+      <ThresholdBulk />
 
       <CredentialStore credentials={creds} onChanged={reloadCreds} />
 

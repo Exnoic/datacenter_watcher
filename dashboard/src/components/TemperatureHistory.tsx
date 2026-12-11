@@ -5,7 +5,9 @@ import { RANGES } from "./ranges";
 import { TemperatureChart } from "./TemperatureChart";
 
 /** Range picker + chart + min/avg/max summary for one server or sensor. */
-export function TemperatureHistory({ kind, id, label }: { kind: "servers" | "sensors"; id: string; label: string }) {
+export function TemperatureHistory({ kind, id, label, threshold }: {
+  kind: "servers" | "sensors"; id: string; label: string; threshold: number | null;
+}) {
   const [minutes, setMinutes] = useState<number>(RANGES[1].minutes);
   const { points, asOf, loading, error } = useTemperatureHistory(kind, id, minutes);
   const values = points.map((p) => p.value).filter((v): v is number => v != null);
@@ -26,7 +28,7 @@ export function TemperatureHistory({ kind, id, label }: { kind: "servers" | "sen
       {error && <p className="banner">Could not refresh history: {error}</p>}
       {loading && !points.length
         ? <p className="muted">Loading history…</p>
-        : <TemperatureChart points={points} rangeMinutes={minutes} to={asOf} label={label} />}
+        : <TemperatureChart points={points} rangeMinutes={minutes} to={asOf} label={label} threshold={threshold} />}
       {values.length > 0 && (
         <dl className="facts history-stats">
           <dt>Min</dt><dd>{formatTemp(Math.min(...mins))}</dd>

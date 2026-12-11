@@ -4,6 +4,10 @@ import { jsonResponse } from "../test/fixtures";
 import { ConfigPage } from "./ConfigPage";
 
 const tpl = { id: 5, name: "Ops", groups: [{ name: "dc-ops", role: "Operator" }] };
+const settings = {
+  default_temp_threshold: 32, temperature_enabled: true, airflow_enabled: true, airflow_rise_delta: 3,
+  limits: { temp_threshold: [10, 60], airflow_rise_delta: [0.5, 20] },
+};
 let posts: unknown[];
 let searches: string[];
 let getJobsCalls: number;
@@ -20,6 +24,8 @@ function stubApi() {
       const all = [{ serial_number: "SN1", name: "web-1", ip: "10.0.0.1" }, { serial_number: "SN2", name: "db-1", ip: "10.0.0.2" }];
       return Promise.resolve(jsonResponse({ items: all.filter((s) => s.name.includes(q) || s.ip.includes(q)), has_more: q === "more" }));
     }
+    if (url === "/api/sensors") return Promise.resolve(jsonResponse([]));
+    if (url === "/api/settings") return Promise.resolve(jsonResponse(settings));
     if (url === "/api/ad-templates") return Promise.resolve(jsonResponse([tpl]));
     if (url === "/api/credentials") return Promise.resolve(jsonResponse([{ id: 9, name: "ops-bmc", username: "root", created_at: "t" }]));
     if (url === "/api/config-jobs" && init?.method === "POST") {
@@ -62,7 +68,7 @@ describe("ConfigPage", () => {
 
   it("loads nothing until you search, then queries the server and keeps selections visible", async () => {
     render(<ConfigPage />);
-    expect(screen.getByText("Type to search servers.")).toBeInTheDocument();
+    expect(screen.getAllByText("Type to search servers.")[0]).toBeInTheDocument();
     expect(searches).toEqual([]);
     await pick("web-1");
     await pick("db-1");

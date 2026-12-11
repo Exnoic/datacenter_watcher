@@ -60,3 +60,18 @@ export function validateNetwork({ ip, gateway, netmask }: NetworkSettings): stri
   if (gwN === broadcast(gwN)) errors.push("Gateway is the broadcast address of the subnet.");
   return errors;
 }
+
+/** A number typed into a form field: blank, NaN and Infinity are not numbers. */
+export function parseNumber(text: string): number | null {
+  if (text.trim() === "") return null;
+  const n = Number(text);
+  return Number.isFinite(n) ? n : null;
+}
+
+export function checkRange(value: number | null, [lo, hi]: [number, number], what: string): string | undefined {
+  if (value === null) return `${what} must be a number`;
+  return value < lo || value > hi ? `${what} must be between ${String(lo)} and ${String(hi)}` : undefined;
+}
+
+/** Bounds used until the server has told us its own (they match thresholds.py). */
+export const FALLBACK_LIMITS: [number, number] = [10, 60];

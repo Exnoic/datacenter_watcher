@@ -7,6 +7,7 @@ from errors import DeviceError, DeviceOffline
 from models import Sensor, Server, Temperature
 from notifications import resolve_notification, send_notification
 from sensor_api import get_sensor_temp
+from thresholds import AlertRules, load_rules
 
 
 def health_check_sensor(session: SessionDep):
@@ -37,7 +38,9 @@ def health_check_runner():
         sensors = health_check_sensor(session)
 
         if sensors:
-            air_flow_blocked(sensors)
+            rules = load_rules(session)
+            air_flow_blocked(sensors, rules)
+            sensor_temperature_alerts(session, sensors, rules)
 
 
 def rise_temp(session: Session, device: Server | Sensor, minutes: int = 1):
@@ -69,16 +72,46 @@ def airflow_key(sensor: Sensor) -> str:
     return f"airflow:sensor{sensor.sensor_id}:rack{sensor.rack}"
 
 
-def air_flow_blocked(sensors: list[Sensor]):
-    RISE_THRESHOLD = 3.0
+def temperature_key(sensor: Sensor) -> str:
+    return f"temperature:sensor{sensor.sensor_id}"
+
+
+def sensor_temperature_alerts(session: Session, sensors: list[Sensor], rules: AlertRules):
+    """Raise/resolve the high-air-temperature alert of each polled sensor.
+    An offline sensor (no reading) leaves its alert as it was."""
+    for sensor in sensors:
+        key = temperature_key(sensor)
+        if not rules.temperature_enabled:
+            resolve_notification(key)
+            continue
+        latest = session.exec(
+            select(Temperature).where(col(Temperature.sensor_id) == sensor.sensor_id)
+            .order_by(col(Temperature.timestamp).desc()).limit(1)
+        ).first()
+        if latest is None or latest.value is None:
+            continue
+        limit = rules.threshold_for(sensor)
+        if latest.value > limit:
+            send_notification(
+                key=key,
+                message=(f"Sensor {sensor.sensor_id} (rack {sensor.rack}, zone {sensor.zone}) reads "
+                         f"{latest.value:.1f} °C, above the {limit:g} °C limit"),
+            )
+        else:
+            resolve_notification(key)
+
+
+def air_flow_blocked(sensors: list[Sensor], rules: AlertRules | None = None):
     STABLE_THRESHOLD = 1.0
 
     posible_blockage = False
     with Session(engine) as session:
+        rules = rules or load_rules(session)
         for sensor in sensors:
             key = airflow_key(sensor)
             a_sensor_rise = rise_temp(session, sensor)
-            if a_sensor_rise is None or a_sensor_rise < RISE_THRESHOLD:
+            if (not rules.airflow_enabled or a_sensor_rise is None
+                    or a_sensor_rise < rules.airflow_rise_delta):
                 resolve_notification(key)
                 continue
 

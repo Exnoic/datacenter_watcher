@@ -1,7 +1,7 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { ServerPage } from "./ServerPage";
-import { jsonResponse, makeServer } from "../test/fixtures";
+import { jsonResponse, makeServer, makeSettings } from "../test/fixtures";
 import { stubRoutes } from "../test/stubApi";
 import type { HistoryPoint, LiveSensors } from "./types";
 
@@ -26,6 +26,7 @@ function stub(extra: Record<string, () => Response> = {}) {
     "/api/sensors": () => jsonResponse([]),
     "/api/temperatures/latest": () => jsonResponse({ servers: [{ id: "SN1", value: 26.5, timestamp: "t" }], sensors: [] }),
     "/api/notifications": () => jsonResponse([]),
+    "/api/settings": () => jsonResponse(makeSettings()),
     "/api/servers/SN1/sensors": () => jsonResponse(live),
     "/api/servers/SN1/history?minutes=1440": () => jsonResponse(history([20, 24])),
     ...extra,
@@ -117,5 +118,31 @@ describe("ServerPage", () => {
     const calls = fetchMock.mock.calls.length;
     await vi.advanceTimersByTimeAsync(120000);
     expect(fetchMock.mock.calls.length).toBe(calls);
+  });
+
+  it("draws the default limit, and the server's own limit once it has one", async () => {
+    stub();
+    const { unmount } = render(<ServerPage serial="SN1" />);
+    expect(await screen.findByText("Alert 32°C")).toBeInTheDocument();
+    unmount();
+    stubRoutes({
+      "/api/servers": () => jsonResponse([makeServer({ temp_threshold: 27 })]),
+      "/api/sensors": () => jsonResponse([]),
+      "/api/temperatures/latest": () => jsonResponse({ servers: [], sensors: [] }),
+      "/api/notifications": () => jsonResponse([]),
+      "/api/settings": () => jsonResponse(makeSettings()),
+      "/api/servers/SN1/sensors": () => jsonResponse(live),
+      "/api/servers/SN1/history?minutes=1440": () => jsonResponse(history([20, 24])),
+    });
+    render(<ServerPage serial="SN1" />);
+    expect(await screen.findByText("Alert 27°C")).toBeInTheDocument();
+    expect(screen.getByText("Own limit: 27°C.")).toBeInTheDocument();
+  });
+
+  it("draws no limit when temperature alerts are off", async () => {
+    stub({ "/api/settings": () => jsonResponse(makeSettings({ temperature_enabled: false })) });
+    render(<ServerPage serial="SN1" />);
+    await screen.findByRole("img", { name: /Intake temperature/ });
+    expect(screen.queryByTestId("alert-line")).not.toBeInTheDocument();
   });
 });

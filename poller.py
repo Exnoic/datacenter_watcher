@@ -26,6 +26,7 @@ from db import engine, get_servers_db
 from errors import DeviceError
 from faults import Faults, classify, is_rack_wide
 from models import Server, Temperature
+from thresholds import AlertRules, current_rules
 from redfish_api import get_server_snapshot
 
 log = logging.getLogger(__name__)
@@ -91,7 +92,9 @@ class Poller:
         record_fn: Callable[[Server, Observation], None] | None = None,
         send: Callable[[str, str], Any] | None = None,
         resolve: Callable[[str], Any] | None = None,
+        rules_fn: Callable[[], AlertRules] = current_rules,
     ):
+        self.rules_fn = rules_fn
         self.clock = clock
         self.observe_fn = observe_fn
         self.record_fn = record_fn or record
@@ -156,6 +159,16 @@ class Poller:
         # else: some sensor is offline, so the rollup health can't be believed;
         # the health key is left exactly as it was this poll.
         skip = {"health"} if obs.reachable and not obs.health_trusted else set()
+        rules = self.rules_fn()
+        if obs.temperature is None:
+            skip.add("temperature")  # no reading: neither raise nor clear
+        elif rules.temperature_enabled:
+            limit = rules.threshold_for(server)
+            if obs.temperature > limit:
+                present["temperature"] = (
+                    f"intake {obs.temperature:.1f} °C is above the {limit:g} °C limit"
+                )
+        # disabled: the key is simply absent, so a raised alert resolves
 
         for key, message in present.items():
             first = key not in t.seen

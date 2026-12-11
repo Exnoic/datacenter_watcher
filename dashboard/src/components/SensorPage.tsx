@@ -1,4 +1,6 @@
 import { useDashboardData } from "../useDashboardData";
+import { ThresholdForm } from "./ThresholdForm";
+import { effectiveThreshold } from "./types";
 import { formatTemp, heatColor } from "../heat";
 import { routeHref } from "../route";
 import { DetailLayout, NotFound } from "./DetailLayout";
@@ -8,7 +10,7 @@ import { TemperatureHistory } from "./TemperatureHistory";
 
 /** Full page for one room sensor: temperature history, the servers it covers, and the edit form. */
 export function SensorPage({ sensorId }: { sensorId: string }) {
-  const { servers, sensors, temps, error, loaded, refresh } = useDashboardData();
+  const { servers, sensors, temps, settings, error, loaded, refresh } = useDashboardData();
   const sensor = sensors.find((s) => s.sensor_id === sensorId);
   if (!sensor) return <NotFound what="sensor" id={sensorId} loaded={loaded} error={error} />;
   const reading = temps.sensors.find((r) => r.id === sensorId)?.value ?? null;
@@ -25,7 +27,8 @@ export function SensorPage({ sensorId }: { sensorId: string }) {
             <span className="muted">Air temperature now</span>
             <span className="now-value" style={{ color: heatColor(reading) }}>{formatTemp(reading)}</span>
           </div>
-          <TemperatureHistory kind="sensors" id={sensorId} label="Air" />
+          <TemperatureHistory kind="sensors" id={sensorId} label="Air"
+            threshold={effectiveThreshold(sensor.temp_threshold, settings)} />
         </div>
         <aside className="detail-side card" aria-label="Sensor details">
           <Group title={`Servers in rack ${String(sensor.rack)}, zone ${String(sensor.zone)}`}>
@@ -42,6 +45,10 @@ export function SensorPage({ sensorId }: { sensorId: string }) {
             <EditForm key={`${sensor.location}|${String(sensor.rack)}|${String(sensor.position)}|${String(sensor.zone)}`}
               url={`/api/sensors/${encodeURIComponent(sensorId)}`} nameField="location" name={sensor.location}
               placement={sensor} onSaved={refresh} />
+          </Group>
+          <Group title="Temperature alert">
+            <ThresholdForm key={String(sensor.temp_threshold)} kind="sensors" id={sensorId}
+              own={sensor.temp_threshold} settings={settings} onSaved={refresh} />
           </Group>
         </aside>
       </div>

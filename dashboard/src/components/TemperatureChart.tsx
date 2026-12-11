@@ -1,7 +1,7 @@
 import { useState, type MouseEvent } from "react";
 import { niceTicks } from "./niceTicks";
 import { timeTicks } from "./timeTicks";
-import { ALERT_TEMP, formatTemp, heatColor } from "../heat";
+import { formatTemp, heatColor } from "../heat";
 import type { HistoryPoint } from "./types";
 
 const W = 720;
@@ -23,12 +23,14 @@ function formatTime(ms: number, byDay: boolean): string {
  * Temperature over time on a real time axis (so gaps look like gaps), with the
  * min–max band of each bucket on downsampled ranges, an alert-threshold line and a hover tooltip.
  */
-export function TemperatureChart({ points, rangeMinutes, to, label }: {
+export function TemperatureChart({ points, rangeMinutes, to, label, threshold }: {
   points: HistoryPoint[];
   rangeMinutes: number;
   /** Right edge of the time axis, epoch ms. */
   to: number;
   label: string;
+  /** Alert limit in °C, drawn as a dashed line; null draws none. */
+  threshold: number | null;
 }) {
   const [hover, setHover] = useState<number>();
   const from = to - rangeMinutes * 60000;
@@ -40,7 +42,8 @@ export function TemperatureChart({ points, rangeMinutes, to, label }: {
 
   const lows = plotted.map((p) => p.point.min ?? p.point.value).filter((v): v is number => v != null);
   const highs = plotted.map((p) => p.point.max ?? p.point.value).filter((v): v is number => v != null);
-  const yTicks = niceTicks(Math.min(...lows, ALERT_TEMP - 4), Math.max(...highs, ALERT_TEMP + 2));
+  const yTicks = niceTicks(Math.min(...lows, ...(threshold === null ? [] : [threshold - 4])),
+    Math.max(...highs, ...(threshold === null ? [] : [threshold + 2])));
   const yLo = yTicks[0] ?? 0;
   const yHi = yTicks[yTicks.length - 1] ?? 1;
   const x = (t: number) => M.left + ((t - from) / (to - from)) * PLOT_W;
@@ -92,8 +95,12 @@ export function TemperatureChart({ points, rangeMinutes, to, label }: {
         {xTicks.map((t) => (
           <text key={t} x={x(t)} y={H - 8} textAnchor="middle" className="chart-tick">{formatTime(t, byDay)}</text>
         ))}
-        <line x1={M.left} x2={W - M.right} y1={y(ALERT_TEMP)} y2={y(ALERT_TEMP)} className="chart-alert" data-testid="alert-line" />
-        <text x={W - M.right - 4} y={y(ALERT_TEMP) - 4} textAnchor="end" className="chart-alert-label">Alert {ALERT_TEMP}°C</text>
+        {threshold !== null && (
+          <>
+            <line x1={M.left} x2={W - M.right} y1={y(threshold)} y2={y(threshold)} className="chart-alert" data-testid="alert-line" />
+            <text x={W - M.right - 4} y={y(threshold) - 4} textAnchor="end" className="chart-alert-label">Alert {threshold}°C</text>
+          </>
+        )}
         {bandPath && <path d={bandPath} fill={color} opacity="0.18" data-testid="band" />}
         {segments.map((seg) => (
           seg.length === 1

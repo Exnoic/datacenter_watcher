@@ -1,5 +1,6 @@
 from faults import classify
 from models import Server
+from thresholds import AlertRules
 from poller import (
     CONFIRM_POLLS,
     FAST_INTERVAL,
@@ -20,6 +21,7 @@ def server(serial="S1", rack=1):
 class Env:
     def __init__(self):
         self.now = 0.0
+        self.rules = AlertRules()
         self.sent: list[str] = []
         self.resolved: list[str] = []
         self.poller = Poller(
@@ -28,6 +30,7 @@ class Env:
             record_fn=lambda s, o: None,
             send=lambda k, m: self.sent.append(k),
             resolve=lambda k: self.resolved.append(k),
+            rules_fn=lambda: self.rules,
         )
 
     def poll(self, srv, obs):

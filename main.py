@@ -1,5 +1,6 @@
 import logging
 from contextlib import asynccontextmanager
+from dataclasses import asdict
 from pathlib import Path
 from typing import Annotated
 
@@ -16,12 +17,23 @@ from config_api import router as config_router
 from db import SessionDep, create_db_and_tables, get_sensors_db, get_server_db_data, get_servers_db
 from errors import AuthFailed, ConnectionFailed, DeviceError, NotFound, Timeout
 from health_check import health_check_runner
-from inventory import PlacementError, SensorUpdate, ServerUpdate, update_sensor, update_server
-from models import Notification, Sensor
+from inventory import (
+    PlacementError,
+    SensorUpdate,
+    ServerUpdate,
+    SettingsUpdate,
+    ThresholdUpdate,
+    save_settings,
+    set_temp_threshold,
+    update_sensor,
+    update_server,
+)
+from models import Notification, Sensor, Server
 from notifications import is_auto_managed, resolve_notification
 from poller import PollerRunner
 from redfish_api import get_server_snapshot
 from schemas import LiveSensors
+from thresholds import MAX_RISE, MAX_THRESHOLD, MIN_RISE, MIN_THRESHOLD, load_rules
 
 STATUS = {NotFound: 404, AuthFailed: 502, Timeout: 504, ConnectionFailed: 503}
 
@@ -95,6 +107,33 @@ def server_sensors(session: SessionDep, server_id: str):
     if server is None:
         raise HTTPException(status_code=404, detail="Unknown server")
     return LiveSensors.from_snapshot(get_server_snapshot(server.ip, retries=1))
+
+def _settings_out(session: SessionDep) -> dict:
+    return {**asdict(load_rules(session)), "limits": {
+        "temp_threshold": [MIN_THRESHOLD, MAX_THRESHOLD], "airflow_rise_delta": [MIN_RISE, MAX_RISE]}}
+
+@api.get("/settings")
+def get_settings(session: SessionDep):
+    return _settings_out(session)
+
+@api.put("/settings")
+def put_settings(session: SessionDep, update: SettingsUpdate):
+    save_settings(session, update)
+    return _settings_out(session)
+
+def _set_thresholds(session: SessionDep, table, update: ThresholdUpdate):
+    missing = set_temp_threshold(session, table, update)
+    if missing:
+        raise HTTPException(status_code=404, detail=f"Unknown device: {', '.join(missing[:5])}")
+    return {"updated": len(set(update.ids))}
+
+@api.put("/servers/temp-threshold")
+def set_server_thresholds(session: SessionDep, update: ThresholdUpdate):
+    return _set_thresholds(session, Server, update)
+
+@api.put("/sensors/temp-threshold")
+def set_sensor_thresholds(session: SessionDep, update: ThresholdUpdate):
+    return _set_thresholds(session, Sensor, update)
 
 @api.get("/servers/{server_id}")
 def get_server_db(session: SessionDep, server_id: str):
