@@ -233,6 +233,8 @@ def test_cross_origin_writes_are_refused(env):
     assert client.post("/api/auth/logout", headers=evil).status_code == 403
     assert client.delete("/api/credentials/1", headers=evil).status_code == 403
     assert client.post("/rack/create_zone/1", headers=evil).status_code == 403
+    assert client.patch("/api/servers/S1", json={"name": "x"}, headers=evil).status_code == 403  # main api router
+    assert client.put("/api/notification/k/resolve", headers=evil).status_code == 403
     assert login(client).status_code == 200  # still logged in: that refused logout did nothing
     same = {"Origin": "http://testserver"}
     assert client.delete("/api/credentials/1", headers=same).status_code == 404  # passes the guard
