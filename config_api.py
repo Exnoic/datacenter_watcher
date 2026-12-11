@@ -20,7 +20,7 @@ from db import SessionDep
 from models import AdTemplate, ConfigJob, Credential, Sensor, Server
 from passwordgen import DEFAULT_LENGTH, MAX_LENGTH, MIN_LENGTH, generate_password
 
-router = APIRouter(prefix="/api", tags=["server-config"], dependencies=[Depends(auth.current_user)])
+router = APIRouter(prefix="/api", tags=["server-config"], dependencies=[Depends(auth.same_origin), Depends(auth.current_user)])
 
 Role = Literal["Administrator", "Operator", "ReadOnly"]
 Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=128)]

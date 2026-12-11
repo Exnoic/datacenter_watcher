@@ -42,7 +42,14 @@ Steps: `connect`, `access_groups` (if groups given), `network` + `verify` (if ne
   Passwords are scrypt-hashed; sessions are server-side, in an HttpOnly + SameSite=Strict cookie (Secure over https).
   `POST /api/auth/login {username, password}` -> 200 `{username}` (401 wrong login, 429 + `Retry-After` after 5
   failures in a minute), `POST /api/auth/logout` -> 204, `GET /api/auth/me` -> `{username}` or 401.
-  Sessions last 12 h. Mutating requests must be JSON.
+  Sessions last 12 h. Every logged-in user is a full admin: there are no roles, so do not hand out
+  "read-only" logins.
+* Login attempts are limited per process: 5 failures/min per (username, IP), 20/min per username, 30/min per IP,
+  4 concurrent password hashes. Run uvicorn with `--proxy-headers --forwarded-allow-ips=<proxy>` behind a proxy
+  or every client looks like the proxy.
+* The cookie is `Secure` unless `COOKIE_SECURE=0` (plain-http local development only); behind a TLS proxy keep it on.
+* CSRF: SameSite=Strict, plus mutating requests carrying an `Origin` header for another host get 403.
+* `/docs`, `/redoc` and `/openapi.json` are off; the schema is at `/api/openapi.json` for logged-in users.
 * First user: set `ADMIN_PASSWORD` (>= 12 chars, and optionally `ADMIN_USERNAME`, default `admin`) before the first
   start; it is only used while no user exists, then remove it. Later: `python auth.py set-password <username>`
   (creates or resets the user and signs it out everywhere).

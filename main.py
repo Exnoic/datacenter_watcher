@@ -44,12 +44,18 @@ async def lifespan(app: FastAPI):
     config_jobs.stop()
 
 
-app = FastAPI(lifespan=lifespan)
-api = APIRouter(prefix="/api", dependencies=[Depends(auth.current_user)])
+# the interactive docs and schema describe every admin endpoint: only served to logged-in users
+app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+api = APIRouter(prefix="/api", dependencies=[Depends(auth.same_origin), Depends(auth.current_user)])
 
-@app.post("/rack/create_zone/{rack}", dependencies=[Depends(auth.current_user)])
+@app.post("/rack/create_zone/{rack}",
+          dependencies=[Depends(auth.same_origin), Depends(auth.current_user)])
 async def create_zone(rack: int, session: SessionDep):
     return db.zone_creator_db(session, rack)
+
+@api.get("/openapi.json", include_in_schema=False)
+def openapi_schema():
+    return app.openapi()
 
 @api.get("/servers")
 def get_all_servers(session: SessionDep):

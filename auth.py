@@ -4,7 +4,12 @@
 * A login creates a random session token; only its SHA-256 is stored, the token itself
   lives in an HttpOnly, SameSite=Strict cookie (Secure over https). SameSite=Strict plus
   JSON-only mutations covers CSRF for a same-origin dashboard.
-* Repeated failures lock a username out for a minute (in memory, per process).
+* Login attempts are rate limited in memory (per process): 5 per minute per (username, client IP),
+  20 per minute per username overall, 30 per minute per client IP, and at most 4 scrypt
+  hashes run at once. Attempts are reserved before hashing, so parallel guesses cannot
+  slip past the limit. Behind a proxy, run uvicorn with --proxy-headers so the client IP is real.
+* Every logged-in user is a full admin (there are no roles).
+* The cookie is Secure unless COOKIE_SECURE=0 (local http development only).
 * The first user is created at startup from ADMIN_USERNAME (default "admin") and
   ADMIN_PASSWORD when no user exists yet. Add or reset users later with
   `python auth.py set-password <username>`.
@@ -22,6 +27,8 @@ import time
 from datetime import UTC, datetime, timedelta
 from typing import Annotated
 
+from urllib.parse import urlsplit
+
 from fastapi import APIRouter, Cookie, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 from sqlmodel import Session, col, select
@@ -34,8 +41,12 @@ log = logging.getLogger(__name__)
 
 COOKIE = "dcw_session"
 SESSION_TTL = timedelta(hours=12)
-MAX_FAILURES = 5
-LOCKOUT_SECONDS = 60
+MAX_FAILURES = 5  # per (username, ip) per window
+MAX_PER_USER = 20  # per username across all IPs
+MAX_PER_IP = 30
+LOCKOUT_SECONDS = 60  # the rate-limit window
+MAX_PARALLEL_HASHES = 4
+COOKIE_SECURE = os.environ.get("COOKIE_SECURE", "1").lower() not in ("0", "false", "no")
 MIN_PASSWORD_LENGTH = 12
 _SCRYPT = {"n": 2**14, "r": 8, "p": 1}
 
@@ -60,26 +71,36 @@ def verify_password(password: str, stored: str) -> bool:
 # A real hash to compare against for unknown users, so timing does not reveal who exists.
 _DUMMY_HASH = hash_password(secrets.token_hex(16))
 
-_failures: dict[str, list[float]] = {}
-_failures_lock = threading.Lock()
+_hits: dict[tuple, list[float]] = {}
+_hits_lock = threading.Lock()
+_hash_slots = threading.BoundedSemaphore(MAX_PARALLEL_HASHES)
 
 
-def _locked(username: str) -> bool:
-    cutoff = time.monotonic() - LOCKOUT_SECONDS
-    with _failures_lock:
-        recent = [t for t in _failures.get(username, []) if t > cutoff]
-        _failures[username] = recent
-        return len(recent) >= MAX_FAILURES
+def _reserve(username: str, ip: str) -> bool:
+    """Count this attempt now, before the slow hash, or refuse it. A successful login
+    clears the (username, ip) count again, so only failures accumulate there."""
+    now = time.monotonic()
+    cutoff = now - LOCKOUT_SECONDS
+    keys = [(("pair", username, ip), MAX_FAILURES), (("user", username), MAX_PER_USER),
+            (("ip", ip), MAX_PER_IP)]
+    with _hits_lock:
+        if len(_hits) > 256:  # drop expired names so random usernames cannot grow the map forever
+            for key in [k for k, v in _hits.items() if not v or v[-1] <= cutoff]:
+                del _hits[key]
+        recent = {}
+        for key, limit in keys:
+            recent[key] = [t for t in _hits.get(key, []) if t > cutoff]
+            if len(recent[key]) >= limit:
+                _hits[key] = recent[key]
+                return False
+        for key, _ in keys:
+            _hits[key] = [*recent[key], now]
+        return True
 
 
-def _record_failure(username: str) -> None:
-    with _failures_lock:
-        _failures.setdefault(username, []).append(time.monotonic())
-
-
-def _clear_failures(username: str) -> None:
-    with _failures_lock:
-        _failures.pop(username, None)
+def _clear_failures(username: str, ip: str) -> None:
+    with _hits_lock:
+        _hits.pop(("pair", username, ip), None)
 
 
 def _token_hash(token: str) -> str:
@@ -141,9 +162,18 @@ def current_user(session: SessionDep, token: Annotated[str | None, Cookie(alias=
     raise HTTPException(401, "Not authenticated")
 
 
+def same_origin(request: Request) -> None:
+    """Refuse browser requests that come from another origin (CSRF, incl. sibling subdomains).
+    Requests without an Origin header (curl, scripts) are not browser cross-site requests."""
+    if request.method in ("POST", "PUT", "PATCH", "DELETE"):
+        origin = request.headers.get("origin")
+        if origin and urlsplit(origin).netloc != request.headers.get("host"):
+            raise HTTPException(403, "Cross-origin request refused")
+
+
 CurrentUser = Annotated[AppUser, Depends(current_user)]
 
-router = APIRouter(prefix="/api/auth", tags=["auth"])
+router = APIRouter(prefix="/api/auth", tags=["auth"], dependencies=[Depends(same_origin)])
 
 
 class LoginRequest(BaseModel):
@@ -153,15 +183,20 @@ class LoginRequest(BaseModel):
 
 @router.post("/login")
 def login(body: LoginRequest, request: Request, response: Response, session: SessionDep):
-    if _locked(body.username):
-        raise HTTPException(429, "Too many failed logins; try again in a minute",
+    ip = request.client.host if request.client else "unknown"
+    if not _reserve(body.username, ip):
+        raise HTTPException(429, "Too many login attempts; try again in a minute",
                             headers={"Retry-After": str(LOCKOUT_SECONDS)})
     user = session.exec(select(AppUser).where(AppUser.username == body.username)).first()
-    ok = verify_password(body.password, user.password_hash if user else _DUMMY_HASH)
+    if not _hash_slots.acquire(timeout=5):
+        raise HTTPException(503, "Server busy; try again", headers={"Retry-After": "5"})
+    try:
+        ok = verify_password(body.password, user.password_hash if user else _DUMMY_HASH)
+    finally:
+        _hash_slots.release()
     if user is None or not ok:
-        _record_failure(body.username)
         raise HTTPException(401, "Wrong username or password")
-    _clear_failures(body.username)
+    _clear_failures(body.username, ip)
     for expired in session.exec(select(AuthSession).where(col(AuthSession.expires_at) < _now())).all():
         session.delete(expired)
     token = secrets.token_urlsafe(32)
@@ -169,7 +204,7 @@ def login(body: LoginRequest, request: Request, response: Response, session: Ses
                             expires_at=_now() + SESSION_TTL))
     session.commit()
     response.set_cookie(COOKIE, token, max_age=int(SESSION_TTL.total_seconds()), httponly=True,
-                        samesite="strict", secure=request.url.scheme == "https", path="/")
+                        samesite="strict", secure=COOKIE_SECURE, path="/")
     return {"username": user.username}
 
 
