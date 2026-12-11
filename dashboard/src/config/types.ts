@@ -12,9 +12,10 @@ export interface StoredCredential { id: number; name: string; username: string; 
 export interface CredentialInput { name: string; username: string; password: string }
 
 export type JobStatus = "queued" | "running" | "succeeded" | "failed";
-export interface JobStep { name: string; status: JobStatus; error: string | null }
+export type StepStatus = "pending" | "running" | "succeeded" | "failed";
+export interface JobStep { name: string; status: StepStatus; error: string | null }
 export interface Job {
-  id: number;
+  id: string;
   server_serial: string;
   status: JobStatus;
   steps: JobStep[];
@@ -26,6 +27,10 @@ export interface Job {
 
 export interface NetworkSettings { ip: string; gateway: string; netmask: string }
 
+/**
+ * The account the job LOGS IN to each BMC with (stored, or typed once and kept in memory only).
+ * It is not a new password to set: jobs never change BMC account passwords.
+ */
 export type CredentialChoice =
   | { credential_id: number }
   | { username: string; password: string };

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type SyntheticEvent } from "react";
 import { toMessage } from "../api";
 import { createTemplate, deleteTemplate, updateTemplate } from "../config/configApi";
 import { AD_ROLES, type AdGroup, type AdRole, type AdTemplate } from "../config/types";
@@ -16,6 +16,7 @@ export function TemplateManager({ templates, onChanged }: Props) {
   const [name, setName] = useState("");
   const [groups, setGroups] = useState<AdGroup[]>([EMPTY_GROUP]);
   const [error, setError] = useState<string>();
+  const [confirmDelete, setConfirmDelete] = useState<number>();
 
   function start(t: AdTemplate | "new") {
     setEditing(t);
@@ -24,7 +25,7 @@ export function TemplateManager({ templates, onChanged }: Props) {
     setError(undefined);
   }
 
-  async function save(e: React.SyntheticEvent) {
+  async function save(e: SyntheticEvent) {
     e.preventDefault();
     const clean = groups.map((g) => ({ ...g, name: g.name.trim() })).filter((g) => g.name);
     if (!name.trim() || !clean.length) { setError("A template needs a name and at least one group."); return; }
@@ -38,7 +39,7 @@ export function TemplateManager({ templates, onChanged }: Props) {
   }
 
   async function remove(t: AdTemplate) {
-    try { await deleteTemplate(t.id); onChanged(); } catch (err) { setError(toMessage(err)); }
+    try { await deleteTemplate(t.id); setConfirmDelete(undefined); onChanged(); } catch (err) { setError(toMessage(err)); }
   }
 
   const setGroup = (i: number, patch: Partial<AdGroup>) => {
@@ -54,7 +55,14 @@ export function TemplateManager({ templates, onChanged }: Props) {
             <span>{t.name} <span className="muted">({t.groups.length} groups)</span></span>
             <span>
               <button type="button" onClick={() => { start(t); }}>Edit {t.name}</button>{" "}
-              <button type="button" onClick={() => void remove(t)}>Delete {t.name}</button>
+              {confirmDelete === t.id ? (
+                <>
+                  <button type="button" onClick={() => void remove(t)}>Confirm delete {t.name}</button>{" "}
+                  <button type="button" onClick={() => { setConfirmDelete(undefined); }}>Keep {t.name}</button>
+                </>
+              ) : (
+                <button type="button" onClick={() => { setConfirmDelete(t.id); }}>Delete {t.name}</button>
+              )}
             </span>
           </li>
         ))}

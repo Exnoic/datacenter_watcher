@@ -1,11 +1,10 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type SyntheticEvent } from "react";
 import { getJson, toMessage } from "../api";
-import {
-  createCredential, generatePassword, listCredentials, listTemplates, submitJobs,
-} from "../config/configApi";
+import { listCredentials, listTemplates, submitJobs } from "../config/configApi";
 import type { AdTemplate, ConfigJobRequest, CredentialChoice, StoredCredential } from "../config/types";
 import { useJobs } from "../config/useJobs";
 import { validateNetwork } from "../config/validation";
+import { CredentialStore } from "./CredentialStore";
 import { JobList } from "./JobList";
 import { TemplateManager } from "./TemplateManager";
 import type { Server } from "./types";
@@ -24,15 +23,13 @@ export function ConfigPage() {
   const [credMode, setCredMode] = useState<CredMode>("manual");
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
-  const [showPw, setShowPw] = useState(false);
-  const [saveName, setSaveName] = useState("");
   const [credId, setCredId] = useState("");
   const [templateId, setTemplateId] = useState("");
   const [changeNet, setChangeNet] = useState(false);
   const [ip, setIp] = useState("");
   const [gateway, setGateway] = useState("");
   const [netmask, setNetmask] = useState("");
-  const [confirmed, setConfirmed] = useState(false);
+  const [confirmedKey, setConfirmedKey] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string>();
   const [error, setError] = useState<string>();
@@ -41,11 +38,15 @@ export function ConfigPage() {
     listTemplates().then(setTemplates, (e: unknown) => { setLoadError(toMessage(e)); });
   }, []);
 
+  const reloadCreds = useCallback(() => {
+    listCredentials().then(setCreds, (e: unknown) => { setLoadError(toMessage(e)); });
+  }, []);
+
   useEffect(() => {
     getJson<Server[]>("/api/servers").then(setServers, (e: unknown) => { setLoadError(toMessage(e)); });
-    listCredentials().then(setCreds, (e: unknown) => { setLoadError(toMessage(e)); });
+    reloadCreds();
     reloadTemplates();
-  }, [reloadTemplates]);
+  }, [reloadCreds, reloadTemplates]);
 
   const visible = servers.filter((s) => s.name.toLowerCase().includes(filter.trim().toLowerCase()));
   const toggle = (serial: string) => {
@@ -55,21 +56,20 @@ export function ConfigPage() {
       return next;
     });
   };
+  const selectedServers = servers.filter((s) => selected.has(s.serial_number));
   const nameFor = (serial: string) => servers.find((s) => s.serial_number === serial)?.name ?? serial;
 
   const netErrors = changeNet ? validateNetwork({ ip, gateway, netmask }) : [];
   const netNeedsSingle = changeNet && selected.size > 1;
+  // The network confirmation only holds for the exact servers and values it was given for.
+  const confirmKey = JSON.stringify([[...selected].sort(), ip.trim(), gateway.trim(), netmask.trim()]);
+  const confirmed = confirmedKey === confirmKey;
   const template = templates.find((t) => String(t.id) === templateId);
   const credentialReady = credMode === "stored" ? credId !== "" : username.trim() !== "" && password !== "";
   const canSubmit = !busy && selected.size > 0 && credentialReady && !netNeedsSingle && netErrors.length === 0
     && (template !== undefined || changeNet) && (!changeNet || confirmed);
 
-  async function onGenerate() {
-    try { setPassword((await generatePassword()).password); setShowPw(true); }
-    catch (e) { setError(toMessage(e)); }
-  }
-
-  async function onSubmit(e: React.SyntheticEvent) {
+  async function onSubmit(e: SyntheticEvent) {
     e.preventDefault();
     setBusy(true);
     setError(undefined);
@@ -77,20 +77,14 @@ export function ConfigPage() {
     try {
       let credential: CredentialChoice;
       if (credMode === "stored") credential = { credential_id: Number(credId) };
-      else {
-        credential = { username: username.trim(), password };
-        if (saveName.trim()) {
-          const saved = await createCredential({ name: saveName.trim(), username: username.trim(), password });
-          setCreds((c) => [...c, saved]);
-        }
-      }
+      else credential = { username: username.trim(), password };
       const req: ConfigJobRequest = { server_serials: [...selected], credential };
       if (template) req.ad_groups = template.groups;
       if (changeNet) req.network = { ip: ip.trim(), gateway: gateway.trim(), netmask: netmask.trim() };
       const { jobs: created } = await submitJobs(req);
-      setMessage(`Submitted ${String(created.length)} job(s).`);
+      setMessage(`Submitted ${String(created.length)} ${created.length === 1 ? "job" : "jobs"}.`);
       setPassword("");
-      setConfirmed(false);
+      setConfirmedKey(undefined);
       refreshJobs();
     } catch (err) { setError(toMessage(err)); }
     finally { setBusy(false); }
@@ -116,16 +110,17 @@ export function ConfigPage() {
               </li>
             ))}
           </ul>
+          <p>Selected: {selectedServers.length ? selectedServers.map((s) => s.name).join(", ") : "none"}</p>
         </fieldset>
 
         <fieldset>
-          <legend>BMC credentials</legend>
-          <label>Credential source
-            <select value={credMode} onChange={(e) => { setCredMode(e.target.value === "stored" ? "stored" : "manual"); }}>
+          <legend>BMC login</legend>
+          <p className="muted">The login the job uses to connect to each BMC. It does not change any BMC password.</p>
+          <label htmlFor="cred-source">Credential source</label>
+          <select id="cred-source" value={credMode} onChange={(e) => { setCredMode(e.target.value === "stored" ? "stored" : "manual"); }}>
               <option value="manual">Enter username and password</option>
               <option value="stored">Use stored credential</option>
-            </select>
-          </label>
+          </select>
           {credMode === "stored" ? (
             <label>Stored credential
               <select value={credId} onChange={(e) => { setCredId(e.target.value); }}>
@@ -139,15 +134,8 @@ export function ConfigPage() {
                 <input value={username} autoComplete="off" onChange={(e) => { setUsername(e.target.value); }} />
               </label>
               <label>Password
-                <input type={showPw ? "text" : "password"} value={password} autoComplete="new-password"
+                <input type="password" value={password} autoComplete="off"
                   onChange={(e) => { setPassword(e.target.value); }} />
-              </label>
-              <div className="row">
-                <button type="button" onClick={() => void onGenerate()}>Generate strong password</button>
-                <label><input type="checkbox" checked={showPw} onChange={(e) => { setShowPw(e.target.checked); }} /> Show password</label>
-              </div>
-              <label>Save to credential store as (optional)
-                <input value={saveName} onChange={(e) => { setSaveName(e.target.value); }} />
               </label>
             </>
           )}
@@ -180,7 +168,7 @@ export function ConfigPage() {
               </div>
               {netNeedsSingle && <p className="banner">Select exactly one server to change its network settings.</p>}
               {(ip || gateway || netmask) && netErrors.map((m) => <p key={m} className="banner">{m}</p>)}
-              <label><input type="checkbox" checked={confirmed} onChange={(e) => { setConfirmed(e.target.checked); }} /> I understand the server may become unreachable</label>
+              <label><input type="checkbox" checked={confirmed} onChange={(e) => { setConfirmedKey(e.target.checked ? confirmKey : undefined); }} /> I understand the server may become unreachable</label>
             </>
           )}
         </fieldset>
@@ -189,6 +177,8 @@ export function ConfigPage() {
         {message && <p className="all-clear">{message}</p>}
         <button type="submit" disabled={!canSubmit}>Apply configuration</button>
       </form>
+
+      <CredentialStore credentials={creds} onChanged={reloadCreds} />
 
       <TemplateManager templates={templates} onChanged={reloadTemplates} />
 

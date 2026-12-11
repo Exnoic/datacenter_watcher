@@ -9,28 +9,40 @@ export function isActive(job: Job): boolean {
   return job.status === "queued" || job.status === "running";
 }
 
-/** Loads jobs once, then polls while any job is queued or running. */
+/**
+ * Loads jobs, then keeps polling while any is queued or running. The next poll is
+ * scheduled only after the current request settles, so a slow backend is never starved
+ * by overlapping requests being cancelled.
+ */
 export function useJobs() {
   const [jobs, setJobs] = useState<Job[]>([]);
   const [error, setError] = useState<string>();
   const [tick, setTick] = useState(0);
   const refresh = useCallback(() => { setTick((t) => t + 1); }, []);
-  const active = jobs.some(isActive);
 
   useEffect(() => {
     let cancelled = false;
-    listJobs().then(
-      (next) => { if (!cancelled) { setJobs(next); setError(undefined); } },
-      (err: unknown) => { if (!cancelled) setError(toMessage(err)); },
-    );
-    return () => { cancelled = true; };
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let polling = false;
+    const load = () => {
+      listJobs().then(
+        (next) => {
+          if (cancelled) return;
+          setJobs(next);
+          setError(undefined);
+          polling = next.some(isActive);
+          if (polling) timer = setTimeout(load, POLL_MS);
+        },
+        (err: unknown) => {
+          if (cancelled) return;
+          setError(toMessage(err));
+          if (polling) timer = setTimeout(load, POLL_MS);
+        },
+      );
+    };
+    load();
+    return () => { cancelled = true; clearTimeout(timer); };
   }, [tick]);
-
-  useEffect(() => {
-    if (!active) return;
-    const id = setInterval(refresh, POLL_MS);
-    return () => { clearInterval(id); };
-  }, [active, refresh]);
 
   return { jobs, error, refresh };
 }

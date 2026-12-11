@@ -21,7 +21,9 @@ describe("configApi", () => {
   it("posts job requests and password generation", async () => {
     const fetchMock = vi.fn(() => Promise.resolve(jsonResponse({ jobs: [], password: "pw" })));
     vi.stubGlobal("fetch", fetchMock);
-    await submitJobs({ server_serials: ["A"], credential: { credential_id: 1 } });
+    const req = { server_serials: ["A"], credential: { credential_id: 1 } };
+    await submitJobs(req);
+    expect(fetchMock).toHaveBeenCalledWith("/api/config-jobs", expect.objectContaining({ method: "POST", body: JSON.stringify(req) }));
     expect((await generatePassword(20)).password).toBe("pw");
     expect(fetchMock).toHaveBeenLastCalledWith("/api/credentials/generate-password",
       expect.objectContaining({ body: JSON.stringify({ length: 20 }) }));
