@@ -4,7 +4,7 @@ import type { Job } from "./types";
 import { POLL_MS, useJobs } from "./useJobs";
 
 const job = (status: Job["status"]): Job => ({
-  id: "1", server_serial: "A", status, steps: [], error: null, created_at: "t", started_at: null, finished_at: null,
+  id: "1", server_serial: "A", server_name: "a", status, steps: [], error: null, created_at: "t", started_at: null, finished_at: null,
 });
 const flush = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
 

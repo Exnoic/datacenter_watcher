@@ -77,11 +77,9 @@ it("shows an error and clears the password on a wrong login", async () => {
 });
 
 it("returns to the login form when any API call is answered 401", async () => {
-  let expired = false;
   vi.stubGlobal("fetch", vi.fn((url: string) => {
     if (url === "/api/auth/me") return Promise.resolve(jsonResponse({ username: "admin" }));
-    if (url === "/api/ad-templates" && expired) return Promise.resolve(jsonResponse({ detail: "expired" }, 401));
-    if (url === "/api/servers") { expired = true; }
+    if (url === "/api/ad-templates") return Promise.resolve(jsonResponse({ detail: "expired" }, 401));
     return Promise.resolve(jsonResponse([]));
   }));
   render(<App />);

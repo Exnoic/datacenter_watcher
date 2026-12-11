@@ -1,6 +1,6 @@
 import type { Job } from "../config/types";
 
-export function JobList({ jobs, nameFor }: { jobs: Job[]; nameFor: (serial: string) => string }) {
+export function JobList({ jobs }: { jobs: Job[] }) {
   if (!jobs.length) return <p className="muted">No configuration jobs yet.</p>;
   const running = jobs.filter((j) => j.status === "running").length;
   const queued = jobs.filter((j) => j.status === "queued").length;
@@ -12,7 +12,7 @@ export function JobList({ jobs, nameFor }: { jobs: Job[]; nameFor: (serial: stri
         {recent.map((job) => (
           <li key={job.id} className={`job job-${job.status}`}>
             <div className="row-inline">
-              <strong>{nameFor(job.server_serial)}</strong>
+              <strong>{job.server_name}</strong>
               <span className="badge">{job.status}</span>
             </div>
             {job.error && <p className="banner">{job.error}</p>}

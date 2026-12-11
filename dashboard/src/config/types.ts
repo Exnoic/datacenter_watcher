@@ -17,6 +17,7 @@ export interface JobStep { name: string; status: StepStatus; error: string | nul
 export interface Job {
   id: string;
   server_serial: string;
+  server_name: string;
   status: JobStatus;
   steps: JobStep[];
   error: string | null;
@@ -41,3 +42,6 @@ export interface ConfigJobRequest {
   ad_groups?: AdGroup[];
   network?: NetworkSettings;
 }
+
+/** A server as the picker shows it: just what is needed to choose it. */
+export interface ServerHit { serial_number: string; name: string; ip: string }

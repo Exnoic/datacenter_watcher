@@ -1,18 +1,25 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { jsonResponse, makeServer } from "../test/fixtures";
+import { jsonResponse } from "../test/fixtures";
 import { ConfigPage } from "./ConfigPage";
 
 const tpl = { id: 5, name: "Ops", groups: [{ name: "dc-ops", role: "Operator" }] };
 let posts: unknown[];
+let searches: string[];
 let getJobsCalls: number;
 let fetchMock: ReturnType<typeof vi.fn>;
 
 function stubApi() {
   posts = [];
+  searches = [];
   getJobsCalls = 0;
   fetchMock = vi.fn((url: string, init?: RequestInit) => {
-    if (url === "/api/servers") return Promise.resolve(jsonResponse([makeServer(), makeServer({ serial_number: "SN2", name: "db-1" })]));
+    if (url.startsWith("/api/config/servers?")) {
+      const q = new URL(url, "http://x").searchParams.get("q") ?? "";
+      searches.push(q);
+      const all = [{ serial_number: "SN1", name: "web-1", ip: "10.0.0.1" }, { serial_number: "SN2", name: "db-1", ip: "10.0.0.2" }];
+      return Promise.resolve(jsonResponse({ items: all.filter((s) => s.name.includes(q) || s.ip.includes(q)), has_more: q === "more" }));
+    }
     if (url === "/api/ad-templates") return Promise.resolve(jsonResponse([tpl]));
     if (url === "/api/credentials") return Promise.resolve(jsonResponse([{ id: 9, name: "ops-bmc", username: "root", created_at: "t" }]));
     if (url === "/api/config-jobs" && init?.method === "POST") {
@@ -27,6 +34,14 @@ function stubApi() {
 
 const apply = () => screen.getByRole("button", { name: "Apply configuration" });
 
+/** Search for a server by name and tick it; the debounce means the hit appears after a short wait. */
+async function pick(name: string) {
+  const box = screen.getByLabelText("Search servers by name, IP or serial");
+  await userEvent.clear(box);
+  await userEvent.type(box, name);
+  await userEvent.click(await screen.findByLabelText(new RegExp(name)));
+}
+
 async function fillLogin() {
   await userEvent.type(screen.getByLabelText("Username"), "root");
   await userEvent.type(screen.getByLabelText("Password"), "pw");
@@ -38,20 +53,22 @@ describe("ConfigPage", () => {
   it("keeps submit disabled until servers, a login and an action are chosen", async () => {
     render(<ConfigPage />);
     expect(apply()).toBeDisabled();
-    await userEvent.click(await screen.findByLabelText(/web-1/));
+    await pick("web-1");
     await fillLogin();
     expect(apply()).toBeDisabled();
     await userEvent.selectOptions(screen.getByLabelText("AD group template"), "Ops");
     expect(apply()).toBeEnabled();
   });
 
-  it("filters servers by name but always lists every selected server", async () => {
+  it("loads nothing until you search, then queries the server and keeps selections visible", async () => {
     render(<ConfigPage />);
-    await userEvent.click(await screen.findByLabelText(/web-1/));
-    await userEvent.type(screen.getByLabelText("Search servers by name"), "db");
-    expect(screen.queryByLabelText(/web-1/)).not.toBeInTheDocument();
-    await userEvent.click(screen.getByLabelText(/db-1/));
-    expect(screen.getByText("Selected: web-1, db-1")).toBeInTheDocument();
+    expect(screen.getByText("Type to search servers.")).toBeInTheDocument();
+    expect(searches).toEqual([]);
+    await pick("web-1");
+    await pick("db-1");
+    expect(searches).toEqual(["web-1", "db-1"]);
+    expect(screen.getByRole("list", { name: "Selected servers" })).toHaveTextContent(/web-1.*db-1/);
+    expect(screen.getByLabelText(/web-1/)).toBeChecked();
     await fillLogin();
     await userEvent.selectOptions(screen.getByLabelText("AD group template"), "Ops");
     await userEvent.click(apply());
@@ -59,9 +76,22 @@ describe("ConfigPage", () => {
     expect(posts).toEqual([{ server_serials: ["SN1", "SN2"], credential: { username: "root", password: "pw" }, ad_groups: tpl.groups }]);
   });
 
+  it("debounces typing into one request and flags truncated results", async () => {
+    render(<ConfigPage />);
+    await userEvent.type(screen.getByLabelText("Search servers by name, IP or serial"), "more");
+    await screen.findByText(/More servers match/);
+    expect(searches).toEqual(["more"]);
+  });
+
+  it("shows when nothing matches", async () => {
+    render(<ConfigPage />);
+    await userEvent.type(screen.getByLabelText("Search servers by name, IP or serial"), "zzz");
+    expect(await screen.findByText("No servers match.")).toBeInTheDocument();
+  });
+
   it("submits a stored credential and never touches the credential store", async () => {
     render(<ConfigPage />);
-    await userEvent.click(await screen.findByLabelText(/web-1/));
+    await pick("web-1");
     await userEvent.selectOptions(screen.getByLabelText("Credential source"), "stored");
     await userEvent.selectOptions(await screen.findByLabelText("Stored credential"), "9");
     await userEvent.selectOptions(screen.getByLabelText("AD group template"), "Ops");
@@ -73,7 +103,7 @@ describe("ConfigPage", () => {
 
   it("clears the typed password and reloads jobs after submitting, and can submit again", async () => {
     render(<ConfigPage />);
-    await userEvent.click(await screen.findByLabelText(/web-1/));
+    await pick("web-1");
     await fillLogin();
     await userEvent.selectOptions(screen.getByLabelText("AD group template"), "Ops");
     const before = getJobsCalls;
@@ -88,7 +118,7 @@ describe("ConfigPage", () => {
 
   it("shows submit errors and keeps the password", async () => {
     render(<ConfigPage />);
-    await userEvent.click(await screen.findByLabelText(/web-1/));
+    await pick("web-1");
     await fillLogin();
     await userEvent.selectOptions(screen.getByLabelText("AD group template"), "Ops");
     vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) =>
@@ -100,8 +130,8 @@ describe("ConfigPage", () => {
 
   it("requires one server, valid values and a confirmation that resets when inputs change", async () => {
     render(<ConfigPage />);
-    await userEvent.click(await screen.findByLabelText(/web-1/));
-    await userEvent.click(screen.getByLabelText(/db-1/));
+    await pick("web-1");
+    await pick("db-1");
     await fillLogin();
     await userEvent.click(screen.getByLabelText(/Change IP/));
     expect(screen.getByText(/may need physical access/)).toBeInTheDocument();
@@ -133,7 +163,7 @@ describe("ConfigPage", () => {
 
   it("submits network settings for a single server", async () => {
     render(<ConfigPage />);
-    await userEvent.click(await screen.findByLabelText(/web-1/));
+    await pick("web-1");
     await fillLogin();
     await userEvent.click(screen.getByLabelText(/Change IP/));
     await userEvent.type(screen.getByLabelText("IP address"), "10.0.0.5");
