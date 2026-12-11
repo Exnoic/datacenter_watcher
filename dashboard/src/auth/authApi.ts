@@ -25,4 +25,3 @@ export async function currentSession(): Promise<Session | undefined> {
   if (!res.ok) throw new Error(await errorMessage(res));
   return (await res.json()) as Session;
 }
-

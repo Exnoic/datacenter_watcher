@@ -7,6 +7,7 @@ type State = { kind: "loading" } | { kind: "anonymous"; notice?: string } | { ki
 /** Shows the app only with a valid session; any 401 from the API drops back to the login form. */
 export function AuthGate({ children }: { children: (session: Session, onLogout: () => void) => ReactNode }) {
   const [state, setState] = useState<State>({ kind: "loading" });
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
@@ -16,15 +17,27 @@ export function AuthGate({ children }: { children: (session: Session, onLogout: 
     );
     const off = onUnauthorized(() => { setState({ kind: "anonymous", notice: "Your session has ended. Please sign in again." }); });
     return () => { cancelled = true; off(); };
-  }, []);
+  }, [attempt]);
 
   if (state.kind === "loading") return <p className="muted">Loading…</p>;
-  if (state.kind === "error") return <p className="banner">Cannot reach the API: {state.message}</p>;
+  if (state.kind === "error") {
+    return (
+      <div>
+        <p className="banner">Cannot reach the API: {state.message}</p>
+        <button type="button" onClick={() => { setState({ kind: "loading" }); setAttempt((n) => n + 1); }}>Retry</button>
+      </div>
+    );
+  }
   if (state.kind === "anonymous") {
     return <LoginForm notice={state.notice} onSignedIn={(session) => { setState({ kind: "signed-in", session }); }} />;
   }
   const onLogout = () => {
-    logout().catch(() => undefined).finally(() => { setState({ kind: "anonymous" }); });
+    logout().then(
+      () => { setState({ kind: "anonymous" }); },
+      (err: unknown) => {
+        setState({ kind: "anonymous", notice: `Sign-out failed (${toMessage(err)}). Your session may still be active on the server.` });
+      },
+    );
   };
   return <>{children(state.session, onLogout)}</>;
 }

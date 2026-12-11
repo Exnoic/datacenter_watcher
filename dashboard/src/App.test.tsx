@@ -43,6 +43,26 @@ it("shows only the login form until signed in, then can sign out", async () => {
   }));
   await userEvent.click(screen.getByRole("button", { name: "Sign out" }));
   expect(await screen.findByRole("heading", { name: "Sign in" })).toBeInTheDocument();
+  expect(fetchMock).toHaveBeenCalledWith("/api/auth/logout", { method: "POST" });
+});
+
+it("warns when sign-out fails on the server", async () => {
+  vi.stubGlobal("fetch", vi.fn((url: string) => Promise.resolve(
+    url === "/api/auth/me" ? jsonResponse({ username: "admin" })
+      : url === "/api/auth/logout" ? jsonResponse({ detail: "db down" }, 500) : jsonResponse([]))));
+  render(<App />);
+  await userEvent.click(await screen.findByRole("button", { name: "Sign out" }));
+  expect(await screen.findByText(/Sign-out failed \(db down\)\. Your session may still be active/)).toBeInTheDocument();
+});
+
+it("lets the user retry when the API cannot be reached at startup", async () => {
+  const fetchMock = vi.fn()
+    .mockResolvedValueOnce(jsonResponse({ detail: "boom" }, 500))
+    .mockResolvedValue(jsonResponse({ username: "admin" }));
+  vi.stubGlobal("fetch", fetchMock);
+  render(<App />);
+  await userEvent.click(await screen.findByRole("button", { name: "Retry" }));
+  expect(await screen.findByText("Signed in as admin")).toBeInTheDocument();
 });
 
 it("shows an error and clears the password on a wrong login", async () => {
