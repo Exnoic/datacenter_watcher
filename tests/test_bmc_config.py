@@ -212,3 +212,179 @@ def test_unknown_and_readonly_properties_rejected(bmc):
     r = c.patch(paths(mock)["eth"], json={"MACAddress": "00:00:00:00:00:01"})
     assert r.status_code == 400
     assert c.patch(paths(mock)["eth"], content=b"{nope").status_code == 400
+
+
+# -- regressions and guards found in review ---------------------------------
+
+def admin_path(profile, mock):
+    return paths(mock)["accounts"] + ("/2" if profile.startswith("idrac") else "/1")
+
+
+def add_user(profile, mock, c, name="bob", role="Operator"):
+    base = paths(mock)["accounts"]
+    if profile.startswith("ilo"):
+        r = c.post(base, json={"UserName": name, "Password": GOOD_PW, "RoleId": role})
+        assert r.status_code == 201
+        return r.headers["Location"]
+    slot = base + "/3"
+    assert c.patch(slot, json={"UserName": name, "Password": GOOD_PW, "RoleId": role,
+                               "Enabled": True}).status_code == 200
+    return slot
+
+
+@pytest.fixture(params=["ilo5", "ilo6"])
+def ilo(request):
+    mock, httpd, base = start(request.param)
+    with httpx.Client(base_url=base, auth=AUTH) as client:
+        yield mock, client
+    httpd.shutdown()
+    httpd.server_close()
+
+
+@pytest.fixture(params=["idrac9", "idrac10"])
+def idrac(request):
+    mock, httpd, base = start(request.param)
+    with httpx.Client(base_url=base, auth=AUTH) as client:
+        yield mock, client
+    httpd.shutdown()
+    httpd.server_close()
+
+
+def test_hpe_directory_port_is_kept(ilo):
+    mock, c = ilo
+    r = c.patch("/redfish/v1/AccountService", json={"ActiveDirectory": {
+        "ServiceEnabled": True, "ServiceAddresses": ["ad.example:3269"]}})
+    assert r.status_code == 200
+    svc = c.get("/redfish/v1/AccountService").json()
+    assert svc["Oem"]["Hpe"]["DirectorySettings"]["LdapServerPort"] == 3269
+    # a rejected request must not move the port (atomic)
+    bad = c.patch("/redfish/v1/AccountService", json={"ActiveDirectory": {
+        "ServiceAddresses": ["other:4000"], "RemoteRoleMapping": [{"RemoteGroup": "x", "LocalRole": "God"}]}})
+    assert bad.status_code == 400
+    assert c.get("/redfish/v1/AccountService").json()["Oem"]["Hpe"]["DirectorySettings"]["LdapServerPort"] == 3269
+    assert c.patch("/redfish/v1/AccountService", json={"ActiveDirectory": {
+        "ServiceAddresses": ["ad.example:99999"]}}).status_code == 400
+
+
+def test_hpe_cannot_lock_out_local_accounts(ilo):
+    mock, c = ilo
+    r = c.patch("/redfish/v1/AccountService", json={
+        "LocalAccountAuth": "Disabled",
+        "ActiveDirectory": {"ServiceEnabled": True, "ServiceAddresses": ["ad.example"]}})
+    assert r.status_code == 400
+    assert c.get("/redfish/v1/AccountService").status_code == 200   # root still logs in
+    assert c.get("/redfish/v1/AccountService").json()["ActiveDirectory"]["ServiceEnabled"] is False
+    # enabling a directory without a server is refused
+    assert c.patch("/redfish/v1/AccountService",
+                   json={"ActiveDirectory": {"ServiceEnabled": True}}).status_code == 400
+
+
+def test_hpe_ad_and_ldap_are_exclusive(ilo):
+    mock, c = ilo
+    assert c.patch("/redfish/v1/AccountService", json={"ActiveDirectory": {
+        "ServiceEnabled": True, "ServiceAddresses": ["a"]}}).status_code == 200
+    r = c.patch("/redfish/v1/AccountService", json={"LDAP": {"ServiceEnabled": True, "ServiceAddresses": ["b"]}})
+    assert r.status_code == 400
+    assert c.patch("/redfish/v1/AccountService", json={
+        "ActiveDirectory": {"ServiceEnabled": False}, "LDAP": {"ServiceEnabled": True,
+                                                                "ServiceAddresses": ["b"]}}).status_code == 200
+
+
+def test_hpe_account_cap_and_duplicates(ilo):
+    mock, c = ilo
+    base = paths(mock)["accounts"]
+    for i in range(11):                      # root + 11 = 12
+        assert c.post(base, json={"UserName": "u%d" % i, "Password": GOOD_PW}).status_code == 201
+    over = c.post(base, json={"UserName": "one-too-many", "Password": GOOD_PW})
+    assert over.status_code == 400 and "No more resources" in ids(over)[0]
+    # renaming onto an existing name is refused too
+    assert c.patch(base + "/2", json={"UserName": "u1"}).status_code == 400
+    assert c.patch(base + "/2", json={"UserName": "admin"}).status_code == 400
+
+
+def test_dell_slot_one_error_names_the_property(idrac):
+    mock, c = idrac
+    slot = paths(mock)["accounts"] + "/1"
+    r = c.patch(slot, json={"Password": GOOD_PW})
+    assert r.status_code == 400 and "Password" in ids(r)[0] and "UserName" not in ids(r)[0]
+    assert c.patch(slot, json={"UserName": "anon"}).status_code == 400
+
+
+def test_disabling_or_locking_the_only_admin_is_refused(idrac):
+    mock, c = idrac
+    admin = admin_path(mock.profile_name, mock)
+    assert c.patch(admin, json={"Enabled": False}).status_code == 400
+    assert c.patch(admin, json={"UserName": ""}).status_code == 400
+    assert c.get(admin).json()["UserName"] == "admin"
+
+
+def test_locked_account_cannot_log_in(bmc):
+    profile, mock, c = bmc
+    if profile.startswith("ilo"):
+        pytest.skip("iLO accounts have no Locked property in this mock")
+    acct = add_user(profile, mock, c)
+    assert c.patch(acct, json={"Locked": True}).status_code == 200
+    r = httpx.post(str(c.base_url) + "/redfish/v1/SessionService/Sessions",
+                   json={"UserName": "bob", "Password": GOOD_PW})
+    assert r.status_code == 401
+
+
+def test_if_match_star_is_accepted(bmc):
+    profile, mock, c = bmc
+    eth = paths(mock)["eth"]
+    body = {"StaticNameServers": ["10.20.0.9"]} if profile != "idrac9" else None
+    target = eth if body else paths(mock)["accounts"] + "/3"
+    r = c.patch(target, json=body or {"UserName": "dora"}, headers={"If-Match": "*"})
+    assert r.status_code == 200
+
+
+def test_gateway_and_address_edge_cases(bmc):
+    profile, mock, c = bmc
+    eth = paths(mock)["eth"]
+
+    def patch(address, mask, gw):
+        if profile == "idrac9":
+            attrs = "/redfish/v1/Managers/iDRAC.Embedded.1/Attributes"
+            return c.patch(attrs, json={"Attributes": {"IPv4.1.Address": address, "IPv4.1.Netmask": mask,
+                                                         "IPv4.1.Gateway": gw}}).status_code
+        return c.patch(eth, json={"IPv4StaticAddresses": [
+            {"Address": address, "SubnetMask": mask, "Gateway": gw}]}).status_code
+
+    assert patch("10.9.0.0", "255.255.255.0", "10.9.0.1") == 400      # network address
+    assert patch("10.9.0.255", "255.255.255.0", "10.9.0.1") == 400    # broadcast address
+    assert patch("10.9.0.5", "255.255.255.0", "10.9.0.0") == 400      # gateway = network
+    assert patch("10.9.0.5", "255.255.255.0", "10.9.0.255") == 400    # gateway = broadcast
+    assert patch("10.9.0.5", "255.255.255.0", "10.9.0.5") == 400      # gateway = host
+    assert patch("10.9.0.5", "0.0.0.0", "10.9.0.1") == 400            # empty mask
+    assert patch("10.9.0.5", "255.255.255.0", "10.9.0.1") == 200
+
+
+def test_sessions_end_when_the_account_changes(bmc):
+    profile, mock, c = bmc
+    acct = add_user(profile, mock, c)
+    root = str(c.base_url)
+
+    def login():
+        r = httpx.post(root + "/redfish/v1/SessionService/Sessions",
+                       json={"UserName": "bob", "Password": GOOD_PW})
+        assert r.status_code == 201
+        return {"X-Auth-Token": r.headers["X-Auth-Token"]}
+
+    def alive(tok):
+        return httpx.get(root + "/redfish/v1/AccountService", headers=tok).status_code == 200
+
+    tok = login()
+    assert alive(tok)
+    assert c.patch(acct, json={"Password": "Brand-New-Pass-2"}).status_code == 200
+    assert not alive(tok)                       # re-password ends the session
+    GOOD = "Brand-New-Pass-2"
+    r = httpx.post(root + "/redfish/v1/SessionService/Sessions", json={"UserName": "bob", "Password": GOOD})
+    tok = {"X-Auth-Token": r.headers["X-Auth-Token"]}
+    assert alive(tok)
+    if profile.startswith("ilo"):
+        assert c.delete(acct).status_code == 200
+    else:
+        assert c.patch(acct, json={"Enabled": False}).status_code == 200
+    assert not alive(tok)
+    # the admin's own sessions are untouched by other accounts' changes
+    assert c.get("/redfish/v1/AccountService").status_code == 200

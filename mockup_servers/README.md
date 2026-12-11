@@ -44,7 +44,7 @@ With `--profile idrac9|idrac10|ilo5|ilo6` (or `mixed`) a server also accepts wri
 
 To test an IP change end to end on one machine, start the mocks with `--host 0.0.0.0`: on Linux every `127.x.y.z` address then reaches the same server on the same port, so a client can set the IP to `127.0.0.5` and log in there to verify.
 
-Netmasks must be contiguous and the gateway must sit inside the subnet. Not simulated: the BMC network restart after an IP change (the mock keeps listening on its port), account lockout, LDAP/Kerberos certificates, per-directory-group privilege tuning, task resources. Group, role and account names in the vendor columns come from public HPE and Dell Redfish docs and community reports, not from a real device.
+Netmasks must be contiguous and the gateway must sit inside the subnet. Sessions of an account end when it is deleted, renamed, disabled, locked or re-passworded. `LocalAccountAuth: Disabled` is refused because directory logins are not simulated. Not simulated: the BMC network restart after an IP change (the mock keeps listening on its port), account lockout, LDAP/Kerberos certificates, per-directory-group privilege tuning, task resources. Group, role and account names in the vendor columns come from public HPE and Dell Redfish docs and community reports, not from a real device.
 
 ## Random failures
 

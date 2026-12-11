@@ -45,7 +45,6 @@ MESSAGES = {
     "PreconditionFailed": ("Critical", "The ETag supplied did not match the ETag required to change this resource."),
     "ActionNotSupported": ("Critical", "The action %s is not supported by the resource."),
     "MalformedJSON": ("Critical", "The request body submitted was malformed JSON and could not be parsed by the receiving service."),
-    "GeneralError": ("Critical", "A general error has occurred. See ExtendedInfo for more information."),
     # Seen in the wild when a static address is sent to an iDRAC with DHCP on.
     "IDRAC.2.8.ISM0013": ("Informational", "The feature DHCP is enabled."),
 }
@@ -110,6 +109,10 @@ DELL_AD_GROUPS = 5
 HPE_AD_GROUPS = 6
 
 
+def _hpe_privs(role):
+    return {p: p in HPE_ROLE_PRIVS[role] for p in HPE_PRIVS}
+
+
 def _etag(vendor, body):
     digest = hashlib.sha1(json.dumps(body, sort_keys=True).encode()).hexdigest()
     return '"%s"' % digest[:16] if vendor == "dell" else 'W/"%s"' % digest[:16].upper()
@@ -138,8 +141,11 @@ def _check_subnet(address, mask, gateway):
     if not (address and mask and gateway):
         return
     net = ipaddress.IPv4Network("%s/%s" % (address, mask), strict=False)
-    if ipaddress.IPv4Address(gateway) not in net or ipaddress.IPv4Address(address) in (
-            net.network_address, net.broadcast_address):
+    unusable = (net.network_address, net.broadcast_address)
+    gw, ad = ipaddress.IPv4Address(gateway), ipaddress.IPv4Address(address)
+    if gw not in net or ad in unusable:
+        raise fail(400, "PropertyValueConflict", ("Gateway", "Address"))
+    if gw in unusable or gw == ad:
         raise fail(400, "PropertyValueConflict", ("Gateway", "Address"))
 
 
@@ -170,7 +176,7 @@ class BmcConfig:
         else:
             self.accounts["1"] = self._hpe_account(user, pw, "Administrator")
             self.next_id = 2
-        self.local_auth = True
+        self.revoked = set()   # user names whose sessions must end (see take_revoked)
 
         n = index
         base = "10.20.%d" % (n // 200)
@@ -195,7 +201,7 @@ class BmcConfig:
 
     def _hpe_account(self, user, pw, role):
         return {"UserName": user, "Password": pw, "LoginName": user,
-                "Privileges": {p: p in HPE_ROLE_PRIVS[role] for p in HPE_PRIVS}}
+                "Privileges": _hpe_privs(role)}
 
     def _hpe_role(self, acct):
         on = {p for p, v in acct["Privileges"].items() if v}
@@ -229,8 +235,6 @@ class BmcConfig:
 
     def verify(self, user, password):
         """Return the account dict if the credentials are valid, else None."""
-        if not self.local_auth:
-            return None
         for acct in self.accounts.values():
             if acct["UserName"] and acct["UserName"] == user and acct.get("Enabled", True) \
                     and not acct.get("Locked") \
@@ -342,7 +346,7 @@ class BmcConfig:
             d = self.hpe_dir
             mode = "Disabled" if not (d["ActiveDirectory"]["ServiceEnabled"] or d["LDAP"]["ServiceEnabled"]) \
                 else "DefaultSchema"
-            body["LocalAccountAuth"] = "Enabled" if self.local_auth else "Disabled"
+            body["LocalAccountAuth"] = "Enabled"
             for key in ("ActiveDirectory", "LDAP"):
                 s = d[key]
                 block = {"ServiceEnabled": s["ServiceEnabled"], "ServiceAddresses": list(s["ServiceAddresses"]),
@@ -468,6 +472,20 @@ class BmcConfig:
         if not isinstance(pw, str) or not lo <= len(pw) <= hi:
             raise fail(400, "PropertyValueFormatError", ("********", "Password"), ["#ManagerAccount/Password"])
 
+    def _note_revoked(self, old, new):
+        """Remember users whose sessions end: removed, renamed, disabled, locked or re-passworded."""
+        for aid, a in old.items():
+            if not a["UserName"]:
+                continue
+            b = new.get(aid)
+            if (b is None or b["UserName"] != a["UserName"] or b["Password"] != a["Password"]
+                    or not b.get("Enabled", True) or b.get("Locked")):
+                self.revoked.add(a["UserName"])
+
+    def take_revoked(self):
+        out, self.revoked = self.revoked, set()
+        return out
+
     def _ensure_admin_remains(self, accounts):
         for a in accounts.values():
             if a["UserName"] and a.get("Enabled", True) and self.role_of(a) == "Administrator":
@@ -477,8 +495,8 @@ class BmcConfig:
     def _patch_account(self, path, body):
         aid = path.rsplit("/", 1)[1]
         if self.vendor == "dell":
-            if aid == "1":
-                raise fail(400, "PropertyNotWritable", ("UserName",))
+            if aid == "1":    # the anonymous slot is fixed
+                raise RfError(400, *[ext("PropertyNotWritable", (k,), ["#" + k]) for k in body])
             self._unknown(body, {"UserName", "Password", "RoleId", "Enabled", "Locked"})
         else:
             self._unknown(body, {"UserName", "Password", "RoleId", "Oem"})
@@ -502,7 +520,7 @@ class BmcConfig:
             if self.vendor == "dell":
                 a["RoleId"] = r
             else:
-                a["Privileges"] = {p: p in HPE_ROLE_PRIVS[r] for p in HPE_PRIVS}
+                a["Privileges"] = _hpe_privs(r)
         if self.vendor == "dell":
             for k in ("Enabled", "Locked"):
                 if k in body:
@@ -524,6 +542,7 @@ class BmcConfig:
                 a["Privileges"][k] = val
         self._unique(new)
         self._ensure_admin_remains(new)
+        self._note_revoked(self.accounts, new)
         self.accounts = new
         return self._done(path)
 
@@ -571,6 +590,7 @@ class BmcConfig:
             raise RfError(405, ext("ActionNotSupported", ("DELETE",)))
         new = {k: v for k, v in self.accounts.items() if k != m.group(1)}
         self._ensure_admin_remains(new)
+        self._note_revoked(self.accounts, new)
         self.accounts = new
         return 200, self._envelope([ext("Success")], ok=True), {}
 
@@ -581,14 +601,14 @@ class BmcConfig:
             return self._patch_dell_account_service(path, body)
         self._unknown(body, {"LocalAccountAuth", "ActiveDirectory", "LDAP", "Oem"})
         d = copy.deepcopy(self.hpe_dir)
-        local = self.local_auth
-        if "LocalAccountAuth" in body:
-            if body["LocalAccountAuth"] not in ("Enabled", "Disabled"):
-                raise fail(400, "PropertyValueNotInList", (body["LocalAccountAuth"], "LocalAccountAuth"))
-            local = body["LocalAccountAuth"] == "Enabled"
+        if "LocalAccountAuth" in body and body["LocalAccountAuth"] != "Enabled":
+            # Directory logins are not simulated, so turning local accounts off
+            # would lock every client out of the mock until it is restarted.
+            raise fail(400, "PropertyValueNotInList", (body["LocalAccountAuth"], "LocalAccountAuth"),
+                       ["#LocalAccountAuth"])
         for key in ("ActiveDirectory", "LDAP"):
             if key in body:
-                self._hpe_directory(d[key], body[key], key)
+                self._hpe_directory(d, key, body[key])
         oem = body.get("Oem")
         if oem is not None:
             mode = (((oem or {}).get("Hpe") or {}).get("DirectorySettings") or {}).get("LdapAuthenticationMode")
@@ -598,12 +618,11 @@ class BmcConfig:
                 d["ActiveDirectory"]["ServiceEnabled"] = d["LDAP"]["ServiceEnabled"] = False
         if d["ActiveDirectory"]["ServiceEnabled"] and d["LDAP"]["ServiceEnabled"]:
             raise fail(400, "PropertyValueConflict", ("LDAP/ServiceEnabled", "ActiveDirectory/ServiceEnabled"))
-        if not local and not (d["ActiveDirectory"]["ServiceEnabled"] or d["LDAP"]["ServiceEnabled"]):
-            raise fail(400, "PropertyValueConflict", ("LocalAccountAuth", "ActiveDirectory/ServiceEnabled"))
-        self.hpe_dir, self.local_auth = d, local
+        self.hpe_dir = d
         return self._done(path)
 
-    def _hpe_directory(self, state, patch, key):
+    def _hpe_directory(self, d, key, patch):
+        state = d[key]
         if not isinstance(patch, dict):
             raise fail(400, "PropertyValueTypeError", (patch, key))
         allowed = {"ServiceEnabled", "ServiceAddresses", "Authentication", "RemoteRoleMapping"}
@@ -623,7 +642,9 @@ class BmcConfig:
             for a in addrs:
                 m = re.fullmatch(r"[^:]+:(\d{1,5})", a)
                 if m:
-                    self.hpe_dir["LdapServerPort"] = int(m.group(1))
+                    if not 1 <= int(m.group(1)) <= 65535:
+                        raise fail(400, "PropertyValueFormatError", (a, key + "/ServiceAddresses"))
+                    d["LdapServerPort"] = int(m.group(1))
         auth = patch.get("Authentication")
         if auth is not None:
             self._unknown(auth, {"AuthenticationType", "Username", "Password"}, key + "/Authentication/")

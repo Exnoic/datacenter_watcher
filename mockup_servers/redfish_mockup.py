@@ -902,6 +902,8 @@ def make_handler(mock):
             if token:
                 return mock.session_users.get(token)
             auth = self.headers.get("Authorization", "")
+            if not auth.startswith("Basic "):
+                return None
             try:
                 return base64.b64decode(auth[6:]).decode().partition(":")[0]
             except Exception:
@@ -915,6 +917,11 @@ def make_handler(mock):
                 return False
             with mock.lock:
                 res = mock.config.handle(method, path, body, self.headers, self.actor())
+                revoked = mock.config.take_revoked()
+                for token in [t for t, u in mock.session_users.items() if u in revoked]:
+                    del mock.session_users[token]
+                    for sid in [k for k, v in mock.sessions.items() if v == token]:
+                        del mock.sessions[sid]
             if res is None:
                 return False
             status, out, headers = res
