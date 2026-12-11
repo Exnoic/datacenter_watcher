@@ -9,9 +9,12 @@ import { ServerPanel } from "./ServerPanel";
 export function Dashboard() {
   const { servers, sensors, temps, notifications, error, refresh } = useDashboardData();
   const [selection, setSelection] = useState<Selection>();
-  const toggle = (next: Selection) =>
+  const toggle = (next: Selection) => {
     setSelection((cur) => (cur?.kind === next.kind && cur.id === next.id ? undefined : next));
-  const close = () => setSelection(undefined);
+  };
+  const close = () => {
+    setSelection(undefined);
+  };
   const server = selection?.kind === "server" ? servers.find((s) => s.serial_number === selection.id) : undefined;
   const sensor = selection?.kind === "sensor" ? sensors.find((s) => s.sensor_id === selection.id) : undefined;
 
@@ -49,7 +52,7 @@ export function Dashboard() {
   );
 }
 
-function Stat({ label, value, tone }: { label: string; value: string; tone?: "bad" }) {
+function Stat({ label, value, tone }: { label: string; value: string; tone?: "bad" | undefined }) {
   return (
     <div className={`stat${tone ? ` ${tone}` : ""}`}>
       <span className="stat-value">{value}</span>

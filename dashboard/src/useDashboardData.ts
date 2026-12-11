@@ -1,13 +1,8 @@
 import { useEffect, useState } from "react";
+import { getJson, toMessage } from "./api";
 import type { LatestTemperatures, Notification, Sensor, Server } from "./components/types";
 
 const POLL_MS = 5000;
-
-async function getJson<T>(url: string): Promise<T> {
-  const res = await fetch(url);
-  if (!res.ok) throw new Error(`${url}: HTTP ${res.status}`);
-  return res.json();
-}
 
 /** Servers, sensors, latest temperatures and active alerts, refreshed every few seconds. */
 export function useDashboardData() {
@@ -35,11 +30,11 @@ export function useDashboardData() {
         setNotifications(n);
         setError(null);
       } catch (err) {
-        if (!cancelled) setError((err as Error).message);
+        if (!cancelled) setError(toMessage(err));
       }
     }
-    load();
-    const id = setInterval(load, POLL_MS);
+    void load();
+    const id = setInterval(() => void load(), POLL_MS);
     return () => {
       cancelled = true;
       clearInterval(id);
@@ -47,7 +42,9 @@ export function useDashboardData() {
   }, [tick]);
 
   /** Refetch now, e.g. after resolving an alert. */
-  const refresh = () => setTick((n) => n + 1);
+  const refresh = () => {
+    setTick((n) => n + 1);
+  };
 
   return { servers, sensors, temps, notifications, error, refresh };
 }

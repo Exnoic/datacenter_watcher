@@ -1,6 +1,7 @@
 import { useState } from "react";
+import { errorMessage, toMessage } from "../api";
 
-type Placement = { rack: number; position: number; zone: number };
+interface Placement { rack: number; position: number; zone: number }
 
 /** Edits a server's name or a sensor's label plus its rack placement via PATCH. */
 export function EditForm({ url, nameField, name: initialName, placement: initial, onSaved }: {
@@ -17,7 +18,7 @@ export function EditForm({ url, nameField, name: initialName, placement: initial
   const [error, setError] = useState<string>();
   const [saving, setSaving] = useState(false);
 
-  async function save(e: React.FormEvent) {
+  async function save(e: React.SyntheticEvent) {
     e.preventDefault();
     setSaving(true);
     setError(undefined);
@@ -33,32 +34,30 @@ export function EditForm({ url, nameField, name: initialName, placement: initial
         }),
       });
       if (!res.ok) {
-        const body = await res.json().catch(() => ({}));
-        const detail = Array.isArray(body.detail) ? body.detail.map((d: { msg: string }) => d.msg).join("; ") : body.detail;
-        throw new Error(detail ?? `HTTP ${res.status}`);
+        throw new Error(await errorMessage(res));
       }
       onSaved();
     } catch (err) {
-      setError((err as Error).message);
+      setError(toMessage(err));
     } finally {
       setSaving(false);
     }
   }
 
   return (
-    <form className="edit" onSubmit={save}>
+    <form className="edit" onSubmit={(e) => void save(e)}>
       <label>Name
-        <input value={name} onChange={(e) => setName(e.target.value)} maxLength={100} required />
+        <input value={name} onChange={(e) => { setName(e.target.value); }} maxLength={100} required />
       </label>
       <div className="edit-grid">
         <label>Rack
-          <input type="number" min={0} value={rack} onChange={(e) => setRack(e.target.value)} required />
+          <input type="number" min={0} value={rack} onChange={(e) => { setRack(e.target.value); }} required />
         </label>
         <label>Slot (U)
-          <input type="number" min={1} value={position} onChange={(e) => setPosition(e.target.value)} required />
+          <input type="number" min={1} value={position} onChange={(e) => { setPosition(e.target.value); }} required />
         </label>
         <label>Zone
-          <input type="number" min={0} value={zone} onChange={(e) => setZone(e.target.value)} required />
+          <input type="number" min={0} value={zone} onChange={(e) => { setZone(e.target.value); }} required />
         </label>
       </div>
       {error && <p className="banner">{error}</p>}

@@ -1,15 +1,15 @@
 import { formatTemp, heatColor } from "../heat";
 import type { LatestTemperatures, Sensor, Server } from "./types";
 
-type Props = {
+interface Props {
   servers: Server[];
   sensors: Sensor[];
   temps: LatestTemperatures;
-  selection?: Selection;
+  selection?: Selection | undefined;
   onSelect: (selection: Selection) => void;
-};
+}
 
-export type Selection = { kind: "server" | "sensor"; id: string };
+export interface Selection { kind: "server" | "sensor"; id: string }
 
 export function RackView({ servers, sensors, temps, selection, onSelect }: Props) {
   const valueOf = (list: LatestTemperatures["servers"], id: string) =>
@@ -37,7 +37,9 @@ export function RackView({ servers, sensors, temps, selection, onSelect }: Props
                       type="button"
                       className={`zone-head${isSelected("sensor", sensor.sensor_id) ? " selected" : ""}`}
                       aria-pressed={isSelected("sensor", sensor.sensor_id)}
-                      onClick={() => onSelect({ kind: "sensor", id: sensor.sensor_id })}
+                      onClick={() => {
+                        onSelect({ kind: "sensor", id: sensor.sensor_id });
+                      }}
                     >
                       <span>{sensor.location || `Zone ${zone}`}</span>
                       <span className="zone-temp" style={{ color: heatColor(zoneTemp) }}>
@@ -53,7 +55,9 @@ export function RackView({ servers, sensors, temps, selection, onSelect }: Props
                         key={s.serial_number}
                         className={`slot${isSelected("server", s.serial_number) ? " selected" : ""}`}
                         aria-pressed={isSelected("server", s.serial_number)}
-                        onClick={() => onSelect({ kind: "server", id: s.serial_number })}
+                        onClick={() => {
+                          onSelect({ kind: "server", id: s.serial_number });
+                        }}
                       >
                         <span className={`health health-${s.health.toLowerCase()}`} title={s.health} />
                         <span className="slot-pos">U{s.position + 1}</span>
