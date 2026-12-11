@@ -18,7 +18,7 @@ export function useServerSearch(query: string) {
     if (query === "") return;
     const ctrl = new AbortController();
     const timer = setTimeout(() => {
-      searchServers(query, 0, ctrl.signal).then(
+      searchServers(query, ctrl.signal).then(
         (res) => { setOutcome({ query, hits: res.items, hasMore: res.has_more }); },
         (e: unknown) => {
           if (!ctrl.signal.aborted) setOutcome({ query, hits: [], hasMore: false, error: toMessage(e) });

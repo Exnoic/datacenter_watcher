@@ -34,7 +34,7 @@ export const JOBS_LIMIT = 50;
 export const listJobs = () => getJson<Job[]>(`/api/config-jobs?limit=${String(JOBS_LIMIT)}`);
 
 export const SEARCH_LIMIT = 25;
-export const searchServers = (q: string, offset = 0, signal?: AbortSignal) =>
+export const searchServers = (q: string, signal?: AbortSignal) =>
   getJson<{ items: ServerHit[]; has_more: boolean }>(
-    `/api/config/servers?q=${encodeURIComponent(q)}&limit=${String(SEARCH_LIMIT)}&offset=${String(offset)}`,
+    `/api/config/servers?q=${encodeURIComponent(q)}&limit=${String(SEARCH_LIMIT)}`,
     signal ? { signal } : undefined);
