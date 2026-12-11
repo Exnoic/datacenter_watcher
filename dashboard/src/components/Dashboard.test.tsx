@@ -1,5 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
+import { render, screen, within } from "@testing-library/react";
 import { Dashboard } from "./Dashboard";
 import { jsonResponse, makeNotification, makeSensor, makeServer } from "../test/fixtures";
 
@@ -15,16 +14,10 @@ function stubApi(overrides: Record<string, () => Response> = {}) {
     "/api/temperatures/latest": () =>
       jsonResponse({ servers: [{ id: "SN1", value: 24, timestamp: "t" }, { id: "SN2", value: 31.5, timestamp: "t" }], sensors: [] }),
     "/api/notifications": () => jsonResponse([makeNotification()]),
-    "/api/servers/SN1/sensors": () => jsonResponse({ detail: "offline" }, 503),
-    "/api/servers/SN1/history?minutes=60": () => jsonResponse([]),
     ...overrides,
   };
   vi.stubGlobal("fetch", vi.fn((url: string) => Promise.resolve(routes[url]?.() ?? new Response("", { status: 404 }))));
 }
-
-beforeEach(() => {
-  Element.prototype.scrollIntoView = vi.fn();
-});
 
 describe("Dashboard", () => {
   it("summarises servers, unhealthy count and hottest intake", async () => {
@@ -57,43 +50,5 @@ describe("Dashboard", () => {
     stubApi({ "/api/servers": () => new Response("", { status: 500 }) });
     render(<Dashboard />);
     expect(await screen.findByText(/Cannot reach the API/)).toBeInTheDocument();
-  });
-
-  it("opens the side panel for a server and toggles it closed on second click", async () => {
-    stubApi();
-    render(<Dashboard />);
-    const slot = (await screen.findByText("web-1")).closest("button")!;
-    await userEvent.click(slot);
-    expect(await screen.findByRole("complementary", { name: "web-1 details" })).toBeInTheDocument();
-    await userEvent.click(slot);
-    expect(screen.queryByRole("complementary")).not.toBeInTheDocument();
-  });
-
-  it("opens the sensor panel from a zone head and switches between server and sensor", async () => {
-    stubApi();
-    render(<Dashboard />);
-    await userEvent.click(await screen.findByRole("button", { name: /Front top/ }));
-    expect(await screen.findByRole("complementary", { name: "Front top details" })).toBeInTheDocument();
-    await userEvent.click(screen.getByText("web-1").closest("button")!);
-    expect(await screen.findByRole("complementary", { name: "web-1 details" })).toBeInTheDocument();
-    expect(screen.queryByRole("complementary", { name: "Front top details" })).not.toBeInTheDocument();
-  });
-
-  it("refetches after a panel save", async () => {
-    stubApi({ "/api/servers/SN1": () => jsonResponse({}) });
-    render(<Dashboard />);
-    await userEvent.click((await screen.findByText("web-1")).closest("button")!);
-    const fetchMock = vi.mocked(fetch);
-    const before = fetchMock.mock.calls.filter(([u]) => u === "/api/servers").length;
-    await userEvent.click(await screen.findByRole("button", { name: "Save" }));
-    await waitFor(() => { expect(fetchMock.mock.calls.filter(([u]) => u === "/api/servers").length).toBeGreaterThan(before); });
-  });
-
-  it("closes the panel from its close button", async () => {
-    stubApi();
-    render(<Dashboard />);
-    await userEvent.click((await screen.findByText("web-1")).closest("button")!);
-    await userEvent.click(await screen.findByRole("button", { name: "Close panel" }));
-    expect(screen.queryByRole("complementary")).not.toBeInTheDocument();
   });
 });

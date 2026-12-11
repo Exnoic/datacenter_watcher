@@ -70,7 +70,7 @@ def latest_temperatures(session: SessionDep):
     """Newest reading per server (intake) and per standalone sensor, for the rack heat map."""
     return db.latest_temperatures_db(session)
 
-Minutes = Annotated[int, Query(ge=1, le=1440)]
+Minutes = Annotated[int, Query(ge=1, le=db.MAX_HISTORY_MINUTES)]
 
 @api.get("/servers/{server_id}/history")
 def server_history(session: SessionDep, server_id: str, minutes: Minutes = 60):

@@ -75,7 +75,7 @@ def test_history_unknown_source_is_404(client, path):
     assert client.get(path).status_code == 404
 
 
-@pytest.mark.parametrize("minutes", [0, -5, 1441])
+@pytest.mark.parametrize("minutes", [0, -5, 43201])
 def test_history_rejects_out_of_range_minutes(client, minutes):
     assert client.get(f"/api/servers/S1/history?minutes={minutes}").status_code == 422
 
@@ -91,3 +91,10 @@ def test_create_zone_rejects_non_numeric_rack(client):
 
 def test_create_zone_assigns_zones_for_numeric_rack(client):
     assert client.post("/rack/create_zone/1").status_code == 200
+
+
+def test_history_accepts_30_days_and_rejects_more(client):
+    assert client.get("/api/servers/S1/history?minutes=43200").status_code == 200
+    assert client.get("/api/sensors/T1/history?minutes=43200").status_code == 200
+    assert client.get("/api/servers/S1/history?minutes=43201").status_code == 422
+    assert client.get("/api/servers/NOPE/history?minutes=60").status_code == 404

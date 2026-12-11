@@ -4,7 +4,7 @@ from pathlib import Path
 from typing import Annotated
 
 from fastapi import Depends
-from sqlalchemy import and_, func
+from sqlalchemy import and_, func, literal_column
 from sqlmodel import Session, col, create_engine, select
 
 from models import Sensor, Server, Temperature
@@ -94,16 +94,74 @@ def latest_temperatures_db(session: Session):
     return out
 
 
+MAX_HISTORY_MINUTES = 30 * 24 * 60  # the hypertable keeps 90 days; the UI offers up to 30
+RAW_HISTORY_MINUTES = 120  # ranges up to this are returned as stored readings
+TARGET_POINTS = 360
+
+
+def history_bucket_seconds(minutes: int) -> int:
+    """Bucket width for a range: 0 (raw readings) for short ranges, else ~TARGET_POINTS buckets."""
+    if minutes <= RAW_HISTORY_MINUTES:
+        return 0
+    return -(-minutes * 60 // TARGET_POINTS // 60) * 60  # ceil to whole minutes
+
+
 def temperature_history_db(
     session: Session, *, server_serial: str | None = None,
     sensor_id: str | None = None, minutes: int = 60,
 ):
-    minutes = max(1, min(minutes, 24 * 60))
+    """Oldest-first points ``{timestamp, value, min, max}``.
+
+    Long ranges are downsampled to ~TARGET_POINTS buckets (value = average): with
+    TimescaleDB's ``time_bucket`` inside the database, elsewhere (tests on SQLite) in Python.
+    """
+    minutes = max(1, min(minutes, MAX_HISTORY_MINUTES))
     since = datetime.now(UTC) - timedelta(minutes=minutes)
-    query = select(Temperature).where(col(Temperature.timestamp) >= since)
-    if server_serial is not None:
-        query = query.where(col(Temperature.server_serial) == server_serial)
-    else:
-        query = query.where(col(Temperature.sensor_id) == sensor_id)
-    rows = session.exec(query.order_by(col(Temperature.timestamp))).all()
-    return [{"timestamp": r.timestamp, "value": r.value} for r in rows]
+    source = (
+        col(Temperature.server_serial) == server_serial
+        if server_serial is not None
+        else col(Temperature.sensor_id) == sensor_id
+    )
+    bucket = history_bucket_seconds(minutes)
+    if bucket == 0:
+        rows = session.exec(
+            select(Temperature).where(col(Temperature.timestamp) >= since, source)
+            .order_by(col(Temperature.timestamp))
+        ).all()
+        return [{"timestamp": r.timestamp, "value": r.value, "min": r.value, "max": r.value}
+                for r in rows]
+
+    if session.get_bind().dialect.name == "postgresql":
+        ts = func.time_bucket(literal_column(f"interval '{bucket} seconds'"),
+                              col(Temperature.timestamp)).label("ts")
+        rows = session.exec(
+            select(ts, func.avg(Temperature.value), func.min(Temperature.value),
+                   func.max(Temperature.value))
+            .where(col(Temperature.timestamp) >= since, source)
+            .group_by(ts).order_by(ts)
+        ).all()
+        return [{"timestamp": t, "value": _f(avg), "min": _f(lo), "max": _f(hi)}
+                for t, avg, lo, hi in rows]
+
+    raw = session.exec(
+        select(Temperature).where(col(Temperature.timestamp) >= since, source)
+        .order_by(col(Temperature.timestamp))
+    ).all()
+    buckets: dict[int, list[float | None]] = {}
+    for r in raw:
+        start = int(r.timestamp.replace(tzinfo=r.timestamp.tzinfo or UTC).timestamp()) // bucket * bucket
+        buckets.setdefault(start, []).append(r.value)
+    out = []
+    for start, values in sorted(buckets.items()):
+        nums = [v for v in values if v is not None]
+        out.append({
+            "timestamp": datetime.fromtimestamp(start, UTC),
+            "value": sum(nums) / len(nums) if nums else None,
+            "min": min(nums) if nums else None,
+            "max": max(nums) if nums else None,
+        })
+    return out
+
+
+def _f(value) -> float | None:
+    return None if value is None else float(value)
