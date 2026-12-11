@@ -114,7 +114,7 @@ def _hpe_privs(role):
 
 
 def _etag(vendor, body):
-    digest = hashlib.sha1(json.dumps(body, sort_keys=True).encode()).hexdigest()
+    digest = hashlib.sha1(json.dumps(body, sort_keys=True).encode(), usedforsecurity=False).hexdigest()
     return f'"{digest[:16]}"' if vendor == "dell" else f'W/"{digest[:16].upper()}"'
 
 
@@ -126,7 +126,7 @@ def _ipv4(value, prop, allow_empty=False):
             raise ValueError
         return str(ipaddress.IPv4Address(value))
     except ValueError:
-        raise fail(400, "PropertyValueFormatError", (value, prop), ["#" + prop.replace(".", "/")])
+        raise fail(400, "PropertyValueFormatError", (value, prop), ["#" + prop.replace(".", "/")]) from None
 
 
 def _mask(value, prop):
@@ -338,7 +338,7 @@ class BmcConfig:
             a = self.attrs
             body["ActiveDirectory"] = {
                 "ServiceEnabled": a["ActiveDirectory.1.Enable"] == "Enabled",
-                "ServiceAddresses": [x for x in (a["ActiveDirectory.1.DomainController%d" % i] for i in (1, 2, 3)) if x],
+                "ServiceAddresses": [x for i in (1, 2, 3) if (x := a[f"ActiveDirectory.1.DomainController{i}"])],
                 "Authentication": {"AuthenticationType": "UsernameAndPassword", "Username": None, "Password": None},
                 "RemoteRoleMapping": self._dell_ad_mappings()}
             body["LDAP"] = {"ServiceEnabled": False, "ServiceAddresses": [], "RemoteRoleMapping": []}
@@ -784,7 +784,8 @@ class BmcConfig:
             raise fail(400, "IDRAC.2.8.ISM0013", (), ["#Attributes/IPv4.1.Address"])
         self._finish_net(new_net)
         if new_attrs["ActiveDirectory.1.Enable"] == "Enabled" and not new_attrs["ActiveDirectory.1.DomainController1"]:
-            raise fail(400, "PropertyValueConflict", ("ActiveDirectory.1.Enable", "ActiveDirectory.1.DomainController1"))
+            raise fail(400, "PropertyValueConflict",
+                       ("ActiveDirectory.1.Enable", "ActiveDirectory.1.DomainController1"))
         self.attrs = new_attrs
         self.net = new_net
 

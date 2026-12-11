@@ -6,13 +6,15 @@ from cryptography.fernet import Fernet
 from fastapi.testclient import TestClient
 from sqlmodel import Session, SQLModel, create_engine, select
 
+import auth
 import config_jobs
 import db
 import main
 import redfish_api
 import redfish_config
 import secrets_store
-from models import ConfigJob, Credential, Server
+from errors import AuthFailed
+from models import ConfigJob, Credential, Sensor, Server
 from passwordgen import SYMBOLS, generate_password
 from redfish_config import (
     BmcConfig,
@@ -203,7 +205,6 @@ def test_set_ad_groups_uses_vendor_path(fake):
 
 
 def test_bad_password_is_auth_failure(fake):
-    from errors import AuthFailed
     _, addr = fake
     with pytest.raises(AuthFailed):
         BmcConfig(addr, "admin", "wrong")
@@ -392,7 +393,6 @@ def test_exactly_ten_workers_and_rest_queue(env, monkeypatch):
 
 
 def test_verify_network_gives_up_at_once_on_wrong_password(fake):
-    from errors import AuthFailed
     _, addr = fake
     started = time.monotonic()
     with pytest.raises(AuthFailed):
@@ -402,7 +402,6 @@ def test_verify_network_gives_up_at_once_on_wrong_password(fake):
 
 
 def test_secure_mode_refuses_http_and_basic_fallback(fake, monkeypatch):
-    from errors import AuthFailed
     _, addr = fake
     monkeypatch.setattr(redfish_config, "INSECURE", False)
     assert secure_url("10.0.0.5:443") == "https://10.0.0.5:443"
@@ -475,7 +474,6 @@ def test_empty_ad_groups_clears_mappings(env):
 
 
 def test_ip_check_allows_own_ip_but_not_other_servers_or_sensors(env):
-    from models import Sensor
     eng, client = env
     add_server(eng, "S1", "127.0.0.1:1", 0)
     add_server(eng, "S2", "127.0.0.9:1", 1)
@@ -532,7 +530,9 @@ class TestServerSearch:
     def test_matches_name_ip_serial_case_insensitive(self, env):
         eng, client = env
         self.seed(eng)
-        names = lambda q: [s["serial_number"] for s in client.get("/api/config/servers", params={"q": q}).json()["items"]]
+        def names(q):
+            items = client.get("/api/config/servers", params={"q": q}).json()["items"]
+            return [s["serial_number"] for s in items]
         assert names("sn-a") == ["SN-A1"]
         assert names("10.0.1") == ["SN-B2"]
         assert names("10.0.") == ["SN-A1", "SN-B2"]
@@ -555,7 +555,6 @@ class TestServerSearch:
         assert client.get("/api/config/servers", params={"q": "s", "limit": 101}).status_code == 422
 
     def test_requires_login(self, env):
-        import auth
         main.app.dependency_overrides.pop(auth.current_user, None)
         _, client = env
         assert client.get("/api/config/servers", params={"q": "a"}).status_code in (401, 403)

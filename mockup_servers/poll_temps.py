@@ -8,6 +8,8 @@ temperature sensors, and print summary tables.
 """
 
 import argparse
+import contextlib
+import http.client
 import json
 import time
 import urllib.error
@@ -20,29 +22,23 @@ def fetch_thermal(host, port, timeout):
 
 def fetch_json(url, timeout):
     try:
-        with urllib.request.urlopen(url, timeout=timeout) as resp:
+        with urllib.request.urlopen(url, timeout=timeout) as resp:  # noqa: S310 - URLs come from --host/--port
             return json.loads(resp.read()), None
     except urllib.error.HTTPError as e:
         retry = e.headers.get("Retry-After")
         code = ""
-        try:  # standalone sensors put an error code in the body
+        # standalone sensors put an error code in the body; anything else leaves it blank
+        with contextlib.suppress(ValueError, KeyError, TypeError, OSError):
             code = " " + json.loads(e.read())["error"]["code"]
-        except Exception:
-            pass
         return None, "HTTP %d%s%s" % (e.code, code, f" (retry {retry}s)" if retry else "")
     except TimeoutError:
         return None, "timeout"
     except urllib.error.URLError as e:
         return None, f"conn error: {e.reason}"
-    except (ConnectionError, http_client_errors()) as e:
+    except (ConnectionError, http.client.HTTPException) as e:
         return None, f"dropped: {type(e).__name__}"
     except ValueError:
         return None, "malformed JSON"
-
-
-def http_client_errors():
-    import http.client
-    return http.client.HTTPException
 
 
 def summarize(thermal):

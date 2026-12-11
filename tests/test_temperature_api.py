@@ -3,7 +3,9 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 from sqlalchemy import event
-from sqlmodel import Session, SQLModel, create_engine
+from sqlalchemy.dialects import postgresql
+from sqlalchemy.engine import make_url
+from sqlmodel import Session, SQLModel, col, create_engine
 
 import db
 from models import Sensor, Server, Temperature
@@ -80,7 +82,9 @@ def test_short_ranges_return_raw_readings_with_min_max(session):
     assert (point["value"], point["min"], point["max"]) == (21.0, 21.0, 21.0)
 
 
-@pytest.mark.parametrize(("minutes", "bucket"), [(60, 0), (120, 0), (121, 60), (1440, 300), (10080, 1800), (43200, 7200)])
+@pytest.mark.parametrize(
+    ("minutes", "bucket"), [(60, 0), (120, 0), (121, 60), (1440, 300), (10080, 1800), (43200, 7200)]
+)
 def test_bucket_width_targets_a_bounded_point_count(minutes, bucket):
     assert db.history_bucket_seconds(minutes) == bucket
 
@@ -136,8 +140,6 @@ def test_first_bucket_is_complete(session):
 
 
 def test_timescale_statement_is_the_one_production_runs():
-    from sqlalchemy.dialects import postgresql
-    from sqlmodel import col
 
     stmt = db.timescale_history_query(1800, datetime(2026, 1, 1, tzinfo=UTC), col(Temperature.sensor_id) == "T1")
     sql = str(stmt.compile(dialect=postgresql.dialect()))
@@ -150,7 +152,6 @@ TIMESCALE_URL = os.environ.get("TIMESCALE_TEST_URL")
 
 def _require_throwaway_db(url: str) -> None:
     """The parity test drops the app tables, so it must never run against a real database."""
-    from sqlalchemy.engine import make_url
 
     assert (make_url(url).database or "").endswith("_test"), \
         "TIMESCALE_TEST_URL must point at a throwaway database whose name ends in _test"
@@ -169,7 +170,6 @@ def test_parity_test_accepts_a_test_database():
 @pytest.mark.skipif(not TIMESCALE_URL, reason="needs a TimescaleDB: set TIMESCALE_TEST_URL")
 def test_timescale_and_python_buckets_agree_for_every_range():
     """Runs against real TimescaleDB in CI: both paths must return identical points."""
-    from sqlmodel import col
 
     _require_throwaway_db(TIMESCALE_URL)
     eng = create_engine(TIMESCALE_URL)

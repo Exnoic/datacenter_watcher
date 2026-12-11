@@ -20,6 +20,7 @@ Only the Python standard library is used (Python 3.7+).
 
 import argparse
 import base64
+import contextlib
 import json
 import math
 import random
@@ -359,7 +360,8 @@ class MockServer:
             sensors.append(s)
             return s
 
-        temp_thr = lambda c, cr, f: {"UpperCaution": c, "UpperCritical": cr, "UpperFatal": f}
+        def temp_thr(c, cr, f):
+            return {"UpperCaution": c, "UpperCritical": cr, "UpperFatal": f}
 
         add(sid="InletTemp", name="System Inlet Temp", kind="temp", context="Intake",
             units="Cel", base=amb, off_base=amb, noise=0.3 * nm,
@@ -889,7 +891,7 @@ def make_handler(mock):
             if auth.startswith("Basic "):
                 try:
                     user, _, pw = base64.b64decode(auth[6:]).decode().partition(":")
-                except Exception:
+                except ValueError:  # bad base64 or non-UTF-8 credentials
                     return False
                 return self.credentials_ok(user, pw)
             return False
@@ -906,7 +908,7 @@ def make_handler(mock):
                 return None
             try:
                 return base64.b64decode(auth[6:]).decode().partition(":")[0]
-            except Exception:
+            except ValueError:
                 return None
 
         def config_request(self, method, path, body=None):
@@ -966,17 +968,13 @@ def make_handler(mock):
                 return False  # continue with a normal (late) response
             elif kind == "timeout":
                 time.sleep(mock.timeout_seconds)
-                try:
+                with contextlib.suppress(OSError):  # client may have given up already
                     self.send_json(504, redfish_error(504, "Request timed out.",
                                                       "Base.1.16.OperationTimeout"))
-                except OSError:
-                    pass  # client gave up already
             elif kind == "drop":
                 self.close_connection = True
-                try:
+                with contextlib.suppress(OSError):
                     self.connection.shutdown(socket.SHUT_RDWR)
-                except OSError:
-                    pass
             elif kind == "malformed":
                 data = json.dumps(mock.service_root()).encode()
                 data = data[: mock.rng.randint(5, max(6, len(data) // 2))]

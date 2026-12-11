@@ -3,10 +3,12 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Annotated
 
+from alembic.config import Config
 from fastapi import Depends
 from sqlalchemy import and_, func, literal_column
 from sqlmodel import Session, col, create_engine, select
 
+from alembic import command
 from models import Sensor, Server, Temperature
 
 DATABASE_URL = os.environ.get(
@@ -19,10 +21,6 @@ engine = create_engine(DATABASE_URL, pool_pre_ping=True)
 
 def create_db_and_tables():
     """Apply Alembic migrations (schema + Timescale hypertable) up to head."""
-    from alembic.config import Config
-
-    from alembic import command
-
     command.upgrade(Config(str(Path(__file__).parent / "alembic.ini")), "head")
 
 

@@ -10,7 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, Field, StringConstraints, model_validator
 from sqlalchemy import or_
 from sqlalchemy.exc import IntegrityError
-from sqlmodel import col, select
+from sqlmodel import Session, col, select
 
 import auth
 import config_jobs
@@ -21,7 +21,10 @@ from models import AdTemplate, ConfigJob, Credential, Sensor, Server
 from passwordgen import DEFAULT_LENGTH, MAX_LENGTH, MIN_LENGTH, generate_password
 from redfish_config import Network, host_of, validate_network
 
-router = APIRouter(prefix="/api", tags=["server-config"], dependencies=[Depends(auth.same_origin), Depends(auth.current_user)])
+router = APIRouter(
+    prefix="/api", tags=["server-config"],
+    dependencies=[Depends(auth.same_origin), Depends(auth.current_user)],
+)
 
 Role = Literal["Administrator", "Operator", "ReadOnly"]
 Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=128)]
@@ -273,6 +276,47 @@ def _job_out(job: ConfigJob, names: dict[str, str]) -> dict:
     }
 
 
+def _ad_groups_for(session: Session, body: JobRequest) -> list[dict] | None:
+    if body.ad_template_id is not None:
+        template = session.get(AdTemplate, body.ad_template_id)
+        if template is None:
+            raise HTTPException(404, "Unknown template")
+        return template.groups
+    if body.ad_groups is not None:
+        return [g.model_dump() for g in body.ad_groups]
+    return None
+
+
+def _checked_network(session: Session, body: JobRequest) -> dict:
+    """Validate the requested network change; it may not collide with another device."""
+    net = Network(**body.network.model_dump())
+    try:
+        validate_network(net)
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from error
+    target = body.server_serials[0]
+    others = [s.ip for s in session.exec(select(Server)) if s.serial_number != target]
+    others += session.exec(select(Sensor.ip)).all()
+    if any(host_of(ip) == net.ip for ip in others):
+        raise HTTPException(409, f"{net.ip} is already used by another server or sensor")
+    return body.network.model_dump()
+
+
+def _login_for(session: Session, body: JobRequest, request: dict) -> Login:
+    """The BMC login to use; a stored credential is decrypted and its id recorded on the request."""
+    if not isinstance(body.credential, CredentialRef):
+        return Login(body.credential.username, body.credential.password)
+    stored = session.get(Credential, body.credential.credential_id)
+    if stored is None:
+        raise HTTPException(404, "Unknown credential")
+    try:
+        login = Login(stored.username, secrets_store.decrypt(stored.password_enc))
+    except secrets_store.SecretsError as error:
+        raise HTTPException(503, str(error)) from error
+    request["credential_id"] = stored.id
+    return login
+
+
 @router.post("/config-jobs", status_code=202)
 def create_jobs(session: SessionDep, body: JobRequest):
     servers = {s.serial_number: s for s in session.exec(
@@ -280,39 +324,10 @@ def create_jobs(session: SessionDep, body: JobRequest):
     missing = [s for s in body.server_serials if s not in servers]
     if missing:
         raise HTTPException(404, f"Unknown servers: {', '.join(missing)}")
-    request: dict = {"ad_groups": None}
-    if body.ad_template_id is not None:
-        template = session.get(AdTemplate, body.ad_template_id)
-        if template is None:
-            raise HTTPException(404, "Unknown template")
-        request["ad_groups"] = template.groups
-    elif body.ad_groups is not None:
-        request["ad_groups"] = [g.model_dump() for g in body.ad_groups]
-
+    request: dict = {"ad_groups": _ad_groups_for(session, body)}
     if body.network:
-        net = Network(**body.network.model_dump())
-        try:
-            validate_network(net)
-        except ValueError as error:
-            raise HTTPException(422, str(error)) from error
-        target = body.server_serials[0]
-        others = [s.ip for s in session.exec(select(Server)) if s.serial_number != target]
-        others += session.exec(select(Sensor.ip)).all()
-        if any(host_of(ip) == net.ip for ip in others):
-            raise HTTPException(409, f"{net.ip} is already used by another server or sensor")
-        request["network"] = body.network.model_dump()
-
-    if isinstance(body.credential, CredentialRef):
-        stored = session.get(Credential, body.credential.credential_id)
-        if stored is None:
-            raise HTTPException(404, "Unknown credential")
-        try:
-            login = Login(stored.username, secrets_store.decrypt(stored.password_enc))
-        except secrets_store.SecretsError as error:
-            raise HTTPException(503, str(error)) from error
-        request["credential_id"] = stored.id
-    else:
-        login = Login(body.credential.username, body.credential.password)
+        request["network"] = _checked_network(session, body)
+    login = _login_for(session, body, request)
 
     try:
         jobs = config_jobs.submit_all(session, body.server_serials, login, request)

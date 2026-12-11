@@ -10,6 +10,8 @@ from notifications import resolve_notification, send_notification
 from sensor_api import get_sensor_temp
 from thresholds import AlertRules, load_rules
 
+MIN_READINGS_FOR_RISE = 2
+
 
 def health_check_sensor(session: SessionDep):
     """Poll every sensor. Returns the sensors that were polled successfully
@@ -61,11 +63,12 @@ def rise_temp(session: Session, device: Server | Sensor, minutes: int = 1):
         .order_by(col(Temperature.timestamp))
     ).all()
 
-    if len(readings) < 2:
+    if len(readings) < MIN_READINGS_FOR_RISE:
         return None
 
     first, last = readings[0].value, readings[-1].value
-    assert first is not None and last is not None  # filtered by the query
+    if first is None or last is None:  # excluded by the query; narrows the type
+        return None
     return last - first
 
 
@@ -164,7 +167,8 @@ def air_flow_blocked(sensors: list[Sensor], rules: AlertRules):
                 send_notification(
                     key=key,
                     message=(
-                        f"Possible airflow blockage in rack {sensor.rack}, zone {sensor.zone} (sensor {sensor.sensor_id}): "
+                        f"Possible airflow blockage in rack {sensor.rack}, zone {sensor.zone} "
+                        f"(sensor {sensor.sensor_id}): "
                         f"+{a_sensor_rise:.1f} °C while the zones above are stable"
                     ),
                 )

@@ -45,6 +45,8 @@ MAX_PER_USER = 20  # per username across all IPs
 MAX_PER_IP = 30
 LOCKOUT_SECONDS = 60  # the rate-limit window
 MAX_PARALLEL_HASHES = 4
+MAX_TRACKED_NAMES = 256  # rate-limit map size that triggers pruning of expired entries
+CLI_ARGC = 3  # auth.py set-password <username>
 COOKIE_SECURE = os.environ.get("COOKIE_SECURE", "1").lower() not in ("0", "false", "no")
 MIN_PASSWORD_LENGTH = 12
 _SCRYPT = {"n": 2**14, "r": 8, "p": 1}
@@ -83,7 +85,7 @@ def _reserve(username: str, ip: str) -> bool:
     keys = [(("pair", username, ip), MAX_FAILURES), (("user", username), MAX_PER_USER),
             (("ip", ip), MAX_PER_IP)]
     with _hits_lock:
-        if len(_hits) > 256:  # drop expired names so random usernames cannot grow the map forever
+        if len(_hits) > MAX_TRACKED_NAMES:  # drop expired names so random usernames cannot grow the map forever
             for key in [k for k, v in _hits.items() if not v or v[-1] <= cutoff]:
                 del _hits[key]
         recent = {}
@@ -225,11 +227,11 @@ def me(user: CurrentUser):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 3 or sys.argv[1] != "set-password":
+    if len(sys.argv) != CLI_ARGC or sys.argv[1] != "set-password":
         sys.exit("usage: python auth.py set-password <username>")
     new = getpass.getpass("New password: ")
     if new != getpass.getpass("Repeat: "):
         sys.exit("Passwords differ")
     with Session(db.engine) as s:
         set_password(s, sys.argv[2], new)
-    print("Password set; existing sessions for this user are signed out.")
+    sys.stdout.write("Password set; existing sessions for this user are signed out.\n")

@@ -145,7 +145,7 @@ def edit_server(session: SessionDep, server_id: str, update: ServerUpdate):
     try:
         server = update_server(session, server_id, update)
     except PlacementError as exc:
-        raise HTTPException(status_code=409, detail=str(exc))
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     if server is None:
         raise HTTPException(status_code=404, detail="Unknown server")
     return server

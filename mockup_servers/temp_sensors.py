@@ -26,6 +26,7 @@ API (per probe), all under /api/v1:
 
 import argparse
 import collections
+import contextlib
 import json
 import random
 import socket
@@ -403,16 +404,12 @@ def make_handler(probe):
                 return None
             elif kind == "timeout":
                 time.sleep(probe.timeout_seconds)
-                try:
+                with contextlib.suppress(OSError):
                     self.fail(504, "PROBE_TIMEOUT", "Probe element did not answer in time")
-                except OSError:
-                    pass
             elif kind == "drop":
                 self.close_connection = True
-                try:
+                with contextlib.suppress(OSError):
                     self.connection.shutdown(socket.SHUT_RDWR)
-                except OSError:
-                    pass
             elif kind == "malformed":
                 data = json.dumps({"ok": True, "data": probe.info()}).encode()
                 data = data[: probe.rng.randint(5, len(data) // 2)]
