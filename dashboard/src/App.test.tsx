@@ -96,12 +96,19 @@ it("reports an unreachable API instead of the login form", async () => {
   expect(await screen.findByText("Cannot reach the API: boom")).toBeInTheDocument();
 });
 
-it("shows the lockout message when login is rate limited", async () => {
-  vi.stubGlobal("fetch", vi.fn((url: string) =>
-    Promise.resolve(url === "/api/auth/login" ? jsonResponse({ detail: "Too many attempts, try again in 60s" }, 429) : jsonResponse({}, 401))));
+it.each([
+  [429, "7", "Too many attempts. Try again in 7 seconds."],
+  [503, "1", "Too many attempts. Try again in 1 second."],
+  [429, "soon", "Too many attempts."],
+  [503, null, "Too many attempts."],
+])("shows the wait time when login answers %i with Retry-After %s", async (status, retryAfter, expected) => {
+  const headers: Record<string, string> = { "Content-Type": "application/json", ...(retryAfter === null ? {} : { "Retry-After": retryAfter }) };
+  vi.stubGlobal("fetch", vi.fn((url: string) => Promise.resolve(url === "/api/auth/login"
+    ? new Response(JSON.stringify({ detail: "Too many attempts." }), { status, headers })
+    : jsonResponse({}, 401))));
   render(<App />);
   await userEvent.type(await screen.findByLabelText("Username"), "admin");
   await userEvent.type(screen.getByLabelText("Password"), "x");
   await userEvent.click(screen.getByRole("button", { name: "Sign in" }));
-  expect(await screen.findByText("Too many attempts, try again in 60s")).toBeInTheDocument();
+  expect(await screen.findByText(expected)).toBeInTheDocument();
 });

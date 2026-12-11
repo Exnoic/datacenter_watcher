@@ -9,8 +9,16 @@ export async function login(username: string, password: string): Promise<Session
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ username, password }),
   });
-  if (!res.ok) throw new Error(res.status === 401 ? "Wrong username or password." : await errorMessage(res));
+  if (res.status === 401) throw new Error("Wrong username or password.");
+  if (!res.ok) throw new Error(`${await errorMessage(res)}${retryHint(res)}`);
   return (await res.json()) as Session;
+}
+
+/** " Try again in N seconds." for 429/503 answers carrying a numeric Retry-After header. */
+function retryHint(res: Response): string {
+  const seconds = Number(res.headers.get("Retry-After"));
+  if ((res.status !== 429 && res.status !== 503) || !Number.isFinite(seconds) || seconds <= 0) return "";
+  return ` Try again in ${String(Math.ceil(seconds))} ${Math.ceil(seconds) === 1 ? "second" : "seconds"}.`;
 }
 
 export async function logout(): Promise<void> {
