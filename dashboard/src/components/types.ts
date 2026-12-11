@@ -42,3 +42,20 @@ export type Notification = {
   created_at: string;
   resolved_at: string | null;
 };
+
+export type LatestReading = { id: string; value: number | null; timestamp: string };
+export type LatestTemperatures = { servers: LatestReading[]; sensors: LatestReading[] };
+export type HistoryPoint = { timestamp: string; value: number | null };
+
+// Redfish status block; State "UnavailableOffline" means "no data", not "broken".
+export type Status = { State?: string | null; Health?: string | null };
+
+export type LiveSensors = {
+  health: string;
+  temperatures: { Name: string; ReadingCelsius: number | null; PhysicalContext?: string | null;
+    UpperThresholdCritical?: number | null; Status?: Status }[];
+  fans: { Name: string; Reading: number | null; ReadingUnits?: string | null; Status?: Status }[];
+  power_supplies: { Name: string; PowerOutputWatts?: number | null;
+    PowerCapacityWatts?: number | null; Status?: Status }[];
+  redundancy: { Name: string; Mode?: string | null; Status?: Status }[];
+};

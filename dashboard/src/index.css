@@ -4,6 +4,7 @@
   --bg: #fafafa;
   --surface: #fff;
   --border: #ddd;
+  --unknown: #8a8f98;
 
   font-family: system-ui, "Segoe UI", Roboto, sans-serif;
   line-height: 1.5;
@@ -32,7 +33,7 @@ body {
 }
 
 #root {
-  max-width: 1000px;
+  max-width: 1280px;
   margin: 0 auto;
   padding: 32px 16px;
 }
