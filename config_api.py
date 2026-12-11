@@ -13,10 +13,10 @@ from sqlmodel import col, select
 
 import config_jobs
 import secrets_store
-from redfish_config import Network, validate_network
+from redfish_config import Network, host_of, validate_network
 from config_jobs import Login
 from db import SessionDep
-from models import AdTemplate, ConfigJob, Credential, Server
+from models import AdTemplate, ConfigJob, Credential, Sensor, Server
 from passwordgen import DEFAULT_LENGTH, MAX_LENGTH, MIN_LENGTH, generate_password
 
 router = APIRouter(prefix="/api", tags=["server-config"])
@@ -59,6 +59,13 @@ def _credential_out(c: Credential) -> dict:
     return {"id": c.id, "name": c.name, "username": c.username, "created_at": c.created_at}
 
 
+def _encrypt(password: str) -> str:
+    try:
+        return secrets_store.encrypt(password)
+    except secrets_store.SecretsError as error:
+        raise HTTPException(503, str(error)) from error
+
+
 def _commit_unique(session, what: str) -> None:
     try:
         session.commit()
@@ -76,7 +83,7 @@ def list_credentials(session: SessionDep):
 @router.post("/credentials", status_code=201)
 def create_credential(session: SessionDep, body: CredentialIn):
     credential = Credential(name=body.name, username=body.username,
-                            password_enc=secrets_store.encrypt(body.password))
+                            password_enc=_encrypt(body.password))
     session.add(credential)
     _commit_unique(session, "credential")
     session.refresh(credential)
@@ -93,7 +100,7 @@ def update_credential(session: SessionDep, credential_id: int, body: CredentialU
     if body.username is not None:
         credential.username = body.username
     if body.password is not None:
-        credential.password_enc = secrets_store.encrypt(body.password)
+        credential.password_enc = _encrypt(body.password)
     session.add(credential)
     _commit_unique(session, "credential")
     return _credential_out(credential)
@@ -195,13 +202,14 @@ class NetworkIn(BaseModel):
 class JobRequest(BaseModel):
     server_serials: Annotated[list[str], Field(min_length=1, max_length=500)]
     credential: CredentialRef | CredentialLogin
+    # None = leave AD mappings alone; [] = remove all mappings
     ad_groups: Annotated[list[AdGroup], Field(max_length=64)] | None = None
     ad_template_id: int | None = None
     network: NetworkIn | None = None
 
     @model_validator(mode="after")
     def _check(self):
-        if self.ad_groups and self.ad_template_id is not None:
+        if self.ad_groups is not None and self.ad_template_id is not None:
             raise ValueError("Give ad_groups or ad_template_id, not both")
         if self.ad_groups:
             _unique_groups(self.ad_groups)
@@ -209,14 +217,9 @@ class JobRequest(BaseModel):
             raise ValueError("A network change applies to exactly one server")
         if len(set(self.server_serials)) != len(self.server_serials):
             raise ValueError("Duplicate server serials")
-        if not (self.ad_groups or self.ad_template_id is not None or self.network):
+        if self.ad_groups is None and self.ad_template_id is None and not self.network:
             raise ValueError("Nothing to configure: give ad_groups, ad_template_id or network")
         return self
-
-
-def _host(address: str) -> str:
-    """'http://10.0.0.5:443' -> '10.0.0.5'."""
-    return address.split("://")[-1].rsplit(":", 1)[0]
 
 
 def _job_out(job: ConfigJob) -> dict:
@@ -234,26 +237,26 @@ def create_jobs(session: SessionDep, body: JobRequest):
     missing = [s for s in body.server_serials if s not in servers]
     if missing:
         raise HTTPException(404, f"Unknown servers: {', '.join(missing)}")
-    busy = config_jobs.busy_servers(session, body.server_serials)
-    if busy:
-        raise HTTPException(409, f"Already being configured: {', '.join(busy)}")
-
-    groups = [g.model_dump() for g in body.ad_groups or []]
+    request: dict = {"ad_groups": None}
     if body.ad_template_id is not None:
         template = session.get(AdTemplate, body.ad_template_id)
         if template is None:
             raise HTTPException(404, "Unknown template")
-        groups = template.groups
+        request["ad_groups"] = template.groups
+    elif body.ad_groups is not None:
+        request["ad_groups"] = [g.model_dump() for g in body.ad_groups]
 
-    request: dict = {"ad_groups": groups}
     if body.network:
         net = Network(**body.network.model_dump())
         try:
             validate_network(net)
         except ValueError as error:
             raise HTTPException(422, str(error)) from error
-        if any(_host(s.ip) == net.ip for s in session.exec(select(Server))):
-            raise HTTPException(409, f"{net.ip} is already used by another server")
+        target = body.server_serials[0]
+        others = [s.ip for s in session.exec(select(Server)) if s.serial_number != target]
+        others += session.exec(select(Sensor.ip)).all()
+        if any(host_of(ip) == net.ip for ip in others):
+            raise HTTPException(409, f"{net.ip} is already used by another server or sensor")
         request["network"] = body.network.model_dump()
 
     if isinstance(body.credential, CredentialRef):
@@ -268,7 +271,10 @@ def create_jobs(session: SessionDep, body: JobRequest):
     else:
         login = Login(body.credential.username, body.credential.password)
 
-    jobs = [config_jobs.submit(session, serial, login, request) for serial in body.server_serials]
+    try:
+        jobs = config_jobs.submit_all(session, body.server_serials, login, request)
+    except config_jobs.Busy as error:
+        raise HTTPException(409, f"Already being configured: {error}") from error
     return {"jobs": [_job_out(j) for j in jobs]}
 
 

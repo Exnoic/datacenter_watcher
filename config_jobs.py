@@ -15,12 +15,14 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
+from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, col, select
 
 import db
-from redfish_config import BmcConfig, Network, verify_network, with_port
+import secrets_store
+from redfish_config import BmcConfig, ChangeDropped, Network, verify_network, with_port
 from errors import DeviceError
-from models import ConfigJob, Server
+from models import ConfigJob, Credential, Server
 
 log = logging.getLogger(__name__)
 
@@ -58,6 +60,12 @@ def start() -> None:
             job.finished_at = _now()
             session.add(job)
         session.commit()
+        stored = session.exec(select(Credential)).first()
+        if stored is not None:
+            try:
+                secrets_store.decrypt(stored.password_enc)
+            except secrets_store.SecretsError as error:
+                log.error("Stored BMC credentials are unusable: %s", error)
     _pool = ThreadPoolExecutor(max_workers=WORKERS, thread_name_prefix="config-worker")
 
 
@@ -71,31 +79,47 @@ def stop(wait: bool = False) -> None:
 
 def plan_steps(request: dict[str, Any]) -> list[dict[str, Any]]:
     names = ["connect"]
-    if request.get("ad_groups"):
+    if request.get("ad_groups") is not None:  # [] means "clear all mappings"
         names.append("access_groups")
     if request.get("network"):
         names += ["network", "verify"]
     return [{"name": n, "status": "pending", "error": None} for n in names]
 
 
-def submit(session: Session, serial: str, login: Login, request: dict[str, Any]) -> ConfigJob:
-    """Create a queued job and hand it to the pool. Caller has validated the request."""
-    job = ConfigJob(
-        id=uuid.uuid4().hex,
-        server_serial=serial,
-        status="queued",
-        request=request,
-        steps=plan_steps(request),
-    )
-    session.add(job)
-    session.commit()
-    session.refresh(job)
-    with _lock:
-        _secrets[job.id] = login
+class Busy(Exception):
+    def __init__(self, serials: list[str]):
+        super().__init__(", ".join(serials))
+        self.serials = serials
+
+
+def submit_all(session: Session, serials: list[str], login: Login,
+               request: dict[str, Any]) -> list[ConfigJob]:
+    """Create one queued job per server and hand them to the pool, all or nothing.
+
+    The busy check and the inserts happen under one lock (and the partial unique index
+    from migration 0005 backs it up across processes), so two concurrent requests
+    cannot both configure the same BMC.
+    """
     if _pool is None:
         raise RuntimeError("config workers are not running")
-    _pool.submit(_run, job.id)
-    return job
+    with _lock:
+        busy = busy_servers(session, serials)
+        if busy:
+            raise Busy(busy)
+        jobs = [ConfigJob(id=uuid.uuid4().hex, server_serial=serial, status="queued",
+                          request=request, steps=plan_steps(request)) for serial in serials]
+        session.add_all(jobs)
+        try:
+            session.commit()
+        except IntegrityError as error:  # another process won the race
+            session.rollback()
+            raise Busy(serials) from error
+        for job in jobs:
+            _secrets[job.id] = login
+    for job in jobs:
+        session.refresh(job)
+        _pool.submit(_run, job.id)
+    return jobs
 
 
 def busy_servers(session: Session, serials: list[str]) -> list[str]:
@@ -145,7 +169,8 @@ def _step(job_id: str, name: str, fn):
 
 
 def _run(job_id: str) -> None:
-    login = _secrets.get(job_id)
+    with _lock:
+        login = _secrets.get(job_id)
     try:
         with Session(db.engine) as session:
             job = session.get(ConfigJob, job_id)
@@ -168,16 +193,25 @@ def _run(job_id: str) -> None:
             _secrets.pop(job_id, None)
 
 
+def _apply_network(bmc: BmcConfig, net: Network) -> None:
+    """A BMC that moves its own address often drops the connection mid-PATCH.
+    That is not a failure: the verify step decides whether the change landed."""
+    try:
+        bmc.set_network(net)
+    except ChangeDropped:
+        log.info("connection dropped while changing %s; verifying at the new address", bmc.address)
+
+
 def _execute(job_id: str, address: str, login: Login, request: dict[str, Any]) -> None:
     bmc = _step(job_id, "connect", lambda: BmcConfig(address, login.username, login.password))
     try:
-        if request.get("ad_groups"):
+        if request.get("ad_groups") is not None:
             _step(job_id, "access_groups", lambda: bmc.set_ad_groups(request["ad_groups"]))
         net_req = request.get("network")
         if not net_req:
             return
         net = Network(**net_req)
-        _step(job_id, "network", lambda: bmc.set_network(net))
+        _step(job_id, "network", lambda: _apply_network(bmc, net))
     finally:
         bmc.close()
     new_address = with_port(net.ip, address)

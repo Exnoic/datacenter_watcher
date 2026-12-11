@@ -6,8 +6,8 @@ each class because iDRAC/iLO password policies commonly demand it. Symbols are
 limited to ones every BMC web form and Redfish payload accepts (no quotes,
 backslash, angle brackets, space).
 
-Length limits differ per BMC: iDRAC accepts up to 20 characters (iDRAC9),
-iLO up to 39. The default of 20 works on both.
+Length limits differ per BMC and firmware (Dell 4-40, iLO 8-39); the maximum here is
+the smaller upper bound, so every generated password is accepted by both.
 """
 
 import secrets

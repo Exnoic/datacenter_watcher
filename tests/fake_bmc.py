@@ -29,6 +29,10 @@ class FakeBmc:
         self.patches: list = []
         self.reject_patch = False
         self.fail_verify = False  # new address never comes up
+        self.drop_on_nic_patch = False  # apply the change, then die without answering
+        self.needs_reset = False  # iLO: network change waits for Manager.Reset
+        self.pending_ip: str | None = None
+        self.resets = 0
 
     def attribute_view(self):
         view = dict(self.attributes)
@@ -54,7 +58,10 @@ class FakeBmc:
             R: root,
             f"{R}/AccountService": self.account(),
             f"{R}/Managers": {"Members": [{"@odata.id": f"{R}/Managers/1"}]},
-            f"{R}/Managers/1": {"EthernetInterfaces": {"@odata.id": f"{R}/Managers/1/EthernetInterfaces"}},
+            f"{R}/Managers/1": {
+                "EthernetInterfaces": {"@odata.id": f"{R}/Managers/1/EthernetInterfaces"},
+                "Actions": {"#Manager.Reset": {"target": f"{R}/Managers/1/Actions/Manager.Reset"}},
+            },
             f"{R}/Managers/1/EthernetInterfaces": {"Members": [{"@odata.id": self.nic["@odata.id"]}]},
             self.nic["@odata.id"]: self.nic,
             f"{R}/Managers/1/Attributes": {"Attributes": self.attribute_view()},
@@ -81,13 +88,19 @@ class FakeBmc:
             entries = body["IPv4StaticAddresses"]
             self.nic["IPv4Addresses"] = entries
             self.nic["IPv4StaticAddresses"] = entries
-            if not self.fail_verify:
-                self.ip = entries[0]["Address"]
+            new_ip = entries[0]["Address"] if not self.fail_verify else "127.255.255.254"
+            if self.needs_reset:
+                self.pending_ip = new_ip
             else:
-                self.ip = "127.255.255.254"
+                self.ip = new_ip
         else:
             return 404
         return 200
+
+    def reset(self):
+        self.resets += 1
+        if self.pending_ip:
+            self.ip, self.pending_ip = self.pending_ip, None
 
 
 def serve(bmc: FakeBmc):
@@ -104,6 +117,10 @@ def serve(bmc: FakeBmc):
             self.send_header("Content-Length", str(len(data)))
             self.end_headers()
             self.wfile.write(data)
+
+        def _drop(self):
+            self.close_connection = True
+            self.connection.close()
 
         def _gate(self) -> bool:
             if self.connection.getsockname()[0] != bmc.ip:
@@ -126,10 +143,21 @@ def serve(bmc: FakeBmc):
         def do_PATCH(self):
             if self._gate():
                 body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-                self._send(bmc.patch(self.path, body))
+                status = bmc.patch(self.path, body)
+                if bmc.drop_on_nic_patch and self.path == bmc.nic["@odata.id"]:
+                    return self._drop()
+                if bmc.needs_reset and self.path == bmc.nic["@odata.id"]:
+                    info = {"error": {"@Message.ExtendedInfo": [{"MessageId": "iLO.2.14.ResetRequired"}]}}
+                    return self._send(status, info)
+                self._send(status)
 
         def do_POST(self):
-            self._gate()
+            if self._gate():
+                self.rfile.read(int(self.headers.get("Content-Length") or 0))
+                if self.path.endswith("Manager.Reset"):
+                    bmc.reset()
+                    return self._drop()  # the BMC restarts: no answer
+                self._send(404)
 
     httpd = ThreadingHTTPServer(("0.0.0.0", 0), Handler)
     httpd.daemon_threads = True

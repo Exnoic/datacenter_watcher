@@ -11,14 +11,18 @@ Changing the IP drops our connection, so the caller must verify at the new addre
 with `verify_network`.
 """
 
+import http.client
 import ipaddress
 import logging
+import os
 import time
 from dataclasses import dataclass
 from typing import Any
 
-from errors import AuthFailed, BadResponse, DeviceError, NotFound, raise_for_status
-from redfish_api import ROOT, _client, detect_vendor
+from redfish.rest.v1 import RetriesExhaustedError, ServerDownOrUnreachableError
+
+from errors import AuthFailed, BadResponse, DeviceError, NotFound, Timeout, raise_for_status
+from redfish_api import BMC_CA_FILE, BMC_SCHEME, ROOT, _client, detect_vendor
 
 log = logging.getLogger(__name__)
 
@@ -28,8 +32,30 @@ HPE_MAX_GROUPS = 6
 DELL_AD_SLOTS = 5
 
 
+# Configuration writes carry admin passwords, so they default to https + session auth.
+# CONFIG_ALLOW_INSECURE=1 permits http and basic auth (lab and mock BMCs only).
+INSECURE = os.getenv("CONFIG_ALLOW_INSECURE", "").lower() in ("1", "true", "yes")
+_warned_unverified = False
+
+
 class ConfigError(DeviceError):
     """The BMC refused or does not support the requested change."""
+
+
+class ChangeDropped(DeviceError):
+    """The connection died while sending a change; the BMC may or may not have applied it.
+
+    Expected when a BMC changes its own address or resets itself.
+    """
+
+
+def secure_url(address: str) -> str:
+    """'host:port' -> 'https://host:port'. Plain http is refused unless INSECURE."""
+    if "://" not in address:
+        return f"{BMC_SCHEME}://{address}" if INSECURE else f"https://{address}"
+    if address.startswith("http://") and not INSECURE:
+        raise ConfigError("Configuration requires https (set CONFIG_ALLOW_INSECURE=1 for lab BMCs)")
+    return address
 
 
 @dataclass(frozen=True)
@@ -78,8 +104,24 @@ def _get(client, path: str) -> dict[str, Any]:
         raise BadResponse(path) from error
 
 
+def _send(call, path: str) -> dict[str, Any]:
+    try:
+        return _ok(call(), path)
+    except TimeoutError as error:
+        raise ChangeDropped(f"{path}: timed out") from error
+    except (RetriesExhaustedError, ServerDownOrUnreachableError, OSError,
+            http.client.HTTPException) as error:
+        raise ChangeDropped(f"{path}: connection lost") from error
+
+
 def _patch(client, path: str, body: dict[str, Any]) -> dict[str, Any]:
-    return _ok(client.patch(path, body=body), path)
+    return _send(lambda: client.patch(path, body=body), path)
+
+
+def _message_ids(body: dict[str, Any]) -> list[str]:
+    """MessageIds from a Redfish response (HPE nests them under "error")."""
+    infos = (body.get("error") or body).get("@Message.ExtendedInfo") or []
+    return [str(i.get("MessageId", "")) for i in infos if isinstance(i, dict)]
 
 
 def _first_member(client, collection_path: str) -> str:
@@ -91,8 +133,12 @@ def _first_member(client, collection_path: str) -> str:
 
 class BmcConfig:
     def __init__(self, address: str, username: str, password: str):
+        global _warned_unverified
+        if not BMC_CA_FILE and not _warned_unverified:
+            _warned_unverified = True
+            log.warning("BMC_CA_FILE is not set: BMC certificates are NOT verified for configuration writes")
         self.address = address
-        self.client = _client(address, username, password)
+        self.client = _client(secure_url(address), username, password, secure=not INSECURE)
         self.root = _get(self.client, ROOT)
         self.vendor = detect_vendor(self.root)
 
@@ -162,11 +208,22 @@ class BmcConfig:
                     "IPv4.1.DHCPEnable": "Disabled", "IPv4.1.Address": net.ip,
                     "IPv4.1.Netmask": net.netmask, "IPv4.1.Gateway": net.gateway}})
                 return "Manager.Attributes.IPv4"
-        _patch(self.client, self._ethernet_path(), {
+        reply = _patch(self.client, self._ethernet_path(), {
             "DHCPv4": {"DHCPEnabled": False},
             "IPv4StaticAddresses": [
                 {"Address": net.ip, "SubnetMask": net.netmask, "Gateway": net.gateway}]})
+        if any("ResetRequired" in m for m in _message_ids(reply)):
+            self._reset_manager()
         return "EthernetInterface.IPv4StaticAddresses"
+
+    def _reset_manager(self) -> None:
+        """iLO applies network changes only after a manager reset; the connection will drop."""
+        manager = self._manager()
+        actions = _get(self.client, manager).get("Actions") or {}
+        target = (actions.get("#Manager.Reset") or {}).get("target")
+        if not target:
+            raise ConfigError("BMC needs a reset to apply the network change but offers no Manager.Reset action")
+        _send(lambda: self.client.post(target, body={"ResetType": "GracefulRestart"}), target)
 
     def current_network(self) -> Network | None:
         nic = _get(self.client, self._ethernet_path())
@@ -177,13 +234,22 @@ class BmcConfig:
         return None
 
 
+def split_address(address: str) -> tuple[str, str, str]:
+    """'https://10.0.0.5:8443' -> ('https://', '10.0.0.5', ':8443'); scheme and port may be absent."""
+    scheme, sep, rest = address.partition("://")
+    prefix, hostport = (f"{scheme}://", rest) if sep else ("", scheme)
+    host, colon, port = hostport.rpartition(":")
+    return (prefix, host, f":{port}") if colon else (prefix, hostport, "")
+
+
+def host_of(address: str) -> str:
+    return split_address(address)[1]
+
+
 def with_port(new_ip: str, old_address: str) -> str:
     """Keep the old address' scheme/port (the mocks listen on host:port)."""
-    scheme, sep, rest = old_address.partition("://")
-    hostport = rest if sep else scheme
-    prefix = f"{scheme}://" if sep else ""
-    _, colon, port = hostport.rpartition(":")
-    return f"{prefix}{new_ip}{colon}{port}" if colon else f"{prefix}{new_ip}"
+    prefix, _, port = split_address(old_address)
+    return f"{prefix}{new_ip}{port}"
 
 
 def verify_network(address: str, username: str, password: str, expected: Network,
@@ -201,8 +267,8 @@ def verify_network(address: str, username: str, password: str, expected: Network
             if got and (got.ip, got.netmask, got.gateway) == (expected.ip, expected.netmask, expected.gateway):
                 return
             last = ConfigError(f"BMC reports {got} instead of {expected}")
-        except AuthFailed:
-            raise  # wrong password will not fix itself
+        except (AuthFailed, ConfigError):
+            raise  # wrong password / refused address will not fix itself
         except DeviceError as error:
             last = error
         if time.monotonic() >= deadline:

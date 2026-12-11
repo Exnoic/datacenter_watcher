@@ -16,7 +16,7 @@ Losing the key makes stored passwords unreadable. Run `alembic upgrade head` (do
 | Method + path | Purpose |
 |---|---|
 | `GET/POST /credentials`, `PUT/DELETE /credentials/{id}` | `{name, username, password}`; the password is write-only and never returned |
-| `POST /credentials/generate-password` | `{length?: 12-39 (default 20), symbols?: true}` -> `{password}` (NIST SP 800-63B style: CSPRNG, long, no composition traps; 20 fits iDRAC9, iLO allows 39) |
+| `POST /credentials/generate-password` | `{length?: 12-39 (default 20), symbols?: true}` -> `{password}` (NIST SP 800-63B style: CSPRNG, long; 39 is the smallest BMC maximum, Dell 4-40 / iLO 8-39) |
 | `GET/POST /ad-templates`, `PUT/DELETE /ad-templates/{id}` | `{name, groups: [{name, role}]}`, role = `Administrator` / `Operator` / `ReadOnly` |
 | `POST /config-jobs` | `{server_serials[], credential: {credential_id} or {username, password}, ad_groups? or ad_template_id?, network?: {ip, netmask, gateway}}` -> 202 `{jobs: [Job]}`, one job per server. `network` needs exactly one server |
 | `GET /config-jobs`, `GET /config-jobs/{id}` | `Job = {id, server_serial, status: queued/running/succeeded/failed, steps: [{name, status: pending/running/succeeded/failed, error}], error, created_at, started_at, finished_at}` |
@@ -35,3 +35,16 @@ Steps: `connect`, `access_groups` (if groups given), `network` + `verify` (if ne
 * Vendor paths: Dell `Managers/<id>/Attributes` (`ADGroup.N.*`, `IPv4.1.*` on iDRAC9, standard
   EthernetInterface on iDRAC10); HPE `AccountService.ActiveDirectory.RemoteRoleMapping` (max 6) and
   `EthernetInterfaces/1`. Dell allows 5 groups.
+
+## Security
+
+* **The API has no authentication yet.** Anyone who can reach the dashboard can use a stored credential to
+  change AD mappings and IPs on every server. Run it only on a trusted admin network until auth is added.
+* Configuration writes require `https://` and session auth (no basic-auth fallback). `CONFIG_ALLOW_INSECURE=1`
+  lifts both for lab/mock BMCs. Set `BMC_CA_FILE` to verify BMC certificates; without it a warning is logged
+  and certificates are not verified.
+* `ad_groups` omitted = leave mappings alone; `ad_groups: []` = remove all mappings.
+* Dell group entries are written without `ADGroup.N.Domain`; set the domain on the BMC if lookups need it.
+* A dropped connection during the IP change is not an error by itself: `verify` decides. iLO is reset
+  (`Manager.Reset`) when it answers `ResetRequired`.
+* At most one queued/running job per server (lock + partial unique index `uq_config_job_active_server`).

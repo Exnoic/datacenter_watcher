@@ -43,6 +43,11 @@ def upgrade() -> None:
     )
     op.create_index("ix_config_job_server_serial", "config_job", ["server_serial"])
     op.create_index("ix_config_job_status", "config_job", ["status"])
+    # at most one active job per server, enforced across processes
+    op.create_index(
+        "uq_config_job_active_server", "config_job", ["server_serial"], unique=True,
+        postgresql_where=sa.text("status IN ('queued', 'running')"),
+    )
 
 
 def downgrade() -> None:

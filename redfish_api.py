@@ -278,8 +278,13 @@ def normalize_redundancy(groups: Any, default_name: str) -> list[dict[str, Any]]
 # -- connection and public API --------------------------------------------------
 
 
-def _client(server_ip: str, username: str | None = None, password: str | None = None):
-    """Log in to a BMC; credentials default to BMC_USER/BMC_PASSWORD (the poller's)."""
+def _client(server_ip: str, username: str | None = None, password: str | None = None,
+            secure: bool = False):
+    """Log in to a BMC; credentials default to BMC_USER/BMC_PASSWORD (the poller's).
+
+    secure=True (used for configuration writes) never falls back to basic auth, so the
+    password is sent once at login instead of on every request.
+    """
     try:
         client = redfish.redfish_client(
             base_url=base_url(server_ip),
@@ -290,7 +295,12 @@ def _client(server_ip: str, username: str | None = None, password: str | None = 
             timeout=BMC_TIMEOUT,
             max_retry=1,
         )
-        if BMC_AUTH == "basic":
+        if secure:
+            try:
+                client.login(auth="session")
+            except SessionCreationError as error:
+                raise AuthFailed("BMC refused to create a session; basic auth is not used for configuration") from error
+        elif BMC_AUTH == "basic":
             client.login(auth="basic")
         else:
             try:
