@@ -19,7 +19,7 @@ function stubApi() {
       posts.push(JSON.parse(init.body as string));
       return Promise.resolve(jsonResponse({ jobs: [{}] }, 202));
     }
-    if (url === "/api/config-jobs") { getJobsCalls += 1; return Promise.resolve(jsonResponse([])); }
+    if (url.startsWith("/api/config-jobs")) { getJobsCalls += 1; return Promise.resolve(jsonResponse([])); }
     return Promise.reject(new Error(`unexpected ${url}`));
   });
   vi.stubGlobal("fetch", fetchMock);

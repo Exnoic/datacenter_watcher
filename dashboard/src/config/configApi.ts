@@ -30,4 +30,5 @@ export const generatePassword = (length?: number) =>
   send<{ password: string }>("POST", "/api/credentials/generate-password", length === undefined ? {} : { length });
 
 export const submitJobs = (req: ConfigJobRequest) => send<{ jobs: Job[] }>("POST", "/api/config-jobs", req);
-export const listJobs = () => getJson<Job[]>("/api/config-jobs");
+export const JOBS_LIMIT = 50;
+export const listJobs = () => getJson<Job[]>(`/api/config-jobs?limit=${String(JOBS_LIMIT)}`);

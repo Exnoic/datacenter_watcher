@@ -37,7 +37,7 @@ export function CredentialStore({ credentials, onChanged }: Props) {
   return (
     <section className="panel-block">
       <h3>Credential store</h3>
-      <p className="muted">Stored BMC logins are encrypted by the backend and can be picked above instead of typing them.</p>
+      <p className="muted">Stored BMC logins are encrypted by the backend and can be picked above instead of typing them. Jobs never change a BMC password: a generated password is only stored here, so set the same password on the BMC itself.</p>
       <ul>
         {credentials.map((c) => (
           <li key={c.id} className="row">

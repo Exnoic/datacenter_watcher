@@ -1,5 +1,5 @@
 import { jsonResponse } from "../test/fixtures";
-import { deleteTemplate, generatePassword, submitJobs, updateTemplate } from "./configApi";
+import { deleteTemplate, listJobs, generatePassword, submitJobs, updateTemplate } from "./configApi";
 
 describe("configApi", () => {
   it("sends JSON bodies with the right method and url", async () => {
@@ -28,4 +28,11 @@ describe("configApi", () => {
     expect(fetchMock).toHaveBeenLastCalledWith("/api/credentials/generate-password",
       expect.objectContaining({ body: JSON.stringify({ length: 20 }) }));
   });
+});
+
+it("asks for a bounded job list", async () => {
+  const fetchMock = vi.fn(() => Promise.resolve(jsonResponse([])));
+  vi.stubGlobal("fetch", fetchMock);
+  await listJobs();
+  expect(fetchMock).toHaveBeenCalledWith("/api/config-jobs?limit=50", undefined);
 });

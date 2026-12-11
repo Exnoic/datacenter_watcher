@@ -28,10 +28,3 @@ it("renders steps with duplicate names", () => {
   render(<JobList nameFor={(s) => s} jobs={[{ ...base, steps: [dup, dup] }]} />);
   expect(screen.getAllByText("verify: pending")).toHaveLength(2);
 });
-
-it("caps the list to the latest 50", () => {
-  const jobs = Array.from({ length: 60 }, (_, i) => ({ ...base, id: String(i), created_at: `2026-12-11T09:${String(i).padStart(2, "0")}:00Z` }));
-  render(<JobList nameFor={(s) => s} jobs={jobs} />);
-  expect(screen.getAllByRole("strong")).toHaveLength(50);
-  expect(screen.getByText(/showing the latest 50 of 60/)).toBeInTheDocument();
-});

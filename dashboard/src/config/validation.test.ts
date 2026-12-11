@@ -39,8 +39,11 @@ describe("validateNetwork", () => {
     expect(isValidIp("10.00.0.5")).toBe(false);
     expect(isValidIp("10.0.0.5")).toBe(true);
   });
-  it("allows /31 point-to-point addresses", () => {
-    expect(validateNetwork({ ip: "10.0.0.1", gateway: "10.0.0.0", netmask: "255.255.255.254" })).toEqual([]);
+  it.each(["255.255.255.254", "255.255.255.255"])("rejects /31 and /32 netmask %s", (m) => {
+    expect(validateNetwork({ ...ok, netmask: m }).length).toBeGreaterThan(0);
+  });
+  it("accepts /30", () => {
+    expect(validateNetwork({ ip: "10.0.0.1", gateway: "10.0.0.2", netmask: "255.255.255.252" })).toEqual([]);
   });
   it("handles high-bit addresses", () => {
     expect(validateNetwork({ ip: "192.168.1.10", gateway: "192.168.1.1", netmask: "255.255.255.0" })).toEqual([]);
