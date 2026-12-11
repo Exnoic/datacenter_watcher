@@ -47,15 +47,13 @@ export type LatestReading = { id: string; value: number | null; timestamp: strin
 export type LatestTemperatures = { servers: LatestReading[]; sensors: LatestReading[] };
 export type HistoryPoint = { timestamp: string; value: number | null };
 
-// Redfish status block; State "UnavailableOffline" means "no data", not "broken".
-export type Status = { State?: string | null; Health?: string | null };
+// Mirrors schemas.py. state "UnavailableOffline" means "no data", not "broken".
+export type Status = { state: string | null; health: string | null };
 
 export type LiveSensors = {
   health: string;
-  temperatures: { Name: string; ReadingCelsius: number | null; PhysicalContext?: string | null;
-    UpperThresholdCritical?: number | null; Status?: Status }[];
-  fans: { Name: string; Reading: number | null; ReadingUnits?: string | null; Status?: Status }[];
-  power_supplies: { Name: string; PowerOutputWatts?: number | null;
-    PowerCapacityWatts?: number | null; Status?: Status }[];
-  redundancy: { Name: string; Mode?: string | null; Status?: Status }[];
+  temperatures: { name: string; celsius: number | null; context: string | null; status: Status }[];
+  fans: { name: string; reading: number | null; units: string | null; status: Status }[];
+  power_supplies: { name: string; output_watts: number | null; status: Status }[];
+  redundancy: { name: string; mode: string | null; status: Status }[];
 };

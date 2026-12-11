@@ -1,20 +1,23 @@
 import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import Annotated
+
 from apscheduler.schedulers.background import BackgroundScheduler
-from fastapi import APIRouter, FastAPI, HTTPException, Request
+from fastapi import APIRouter, FastAPI, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from sqlmodel import col, select
 
 import db
-from notifications import is_auto_managed, resolve_notification
 from db import SessionDep, create_db_and_tables, get_sensors_db, get_server_db_data, get_servers_db
 from errors import AuthFailed, ConnectionFailed, DeviceError, NotFound, Timeout
 from health_check import health_check_runner
+from models import Notification, Sensor
+from notifications import is_auto_managed, resolve_notification
 from poller import PollerRunner
 from redfish_api import get_server_snapshot
-from models import Notification
+from schemas import LiveSensors
 
 STATUS = {NotFound: 404, AuthFailed: 502, Timeout: 504, ConnectionFailed: 503}
 
@@ -54,30 +57,31 @@ def latest_temperatures(session: SessionDep):
     """Newest reading per server (intake) and per standalone sensor, for the rack heat map."""
     return db.latest_temperatures_db(session)
 
+Minutes = Annotated[int, Query(ge=1, le=1440)]
+
 @api.get("/servers/{server_id}/history")
-def server_history(session: SessionDep, server_id: str, minutes: int = 60):
+def server_history(session: SessionDep, server_id: str, minutes: Minutes = 60):
+    if get_server_db_data(server_id, session) is None:
+        raise HTTPException(status_code=404, detail="Unknown server")
     return db.temperature_history_db(session, server_serial=server_id, minutes=minutes)
 
 @api.get("/sensors/{sensor_id}/history")
-def sensor_history(session: SessionDep, sensor_id: str, minutes: int = 60):
+def sensor_history(session: SessionDep, sensor_id: str, minutes: Minutes = 60):
+    if session.get(Sensor, sensor_id) is None:
+        raise HTTPException(status_code=404, detail="Unknown sensor")
     return db.temperature_history_db(session, sensor_id=sensor_id, minutes=minutes)
 
-@api.get("/servers/{server_id}/sensors")
+@api.get("/servers/{server_id}/sensors", response_model=LiveSensors)
 def server_sensors(session: SessionDep, server_id: str):
-    """Live Redfish readings (temperatures, fans, power supplies) for one server."""
+    """Live Redfish readings for one server.
+
+    Sync on purpose: FastAPI runs it in the threadpool, and a hung BMC only
+    blocks one worker until the Redfish client's timeout.
+    """
     server = get_server_db_data(server_id, session)
     if server is None:
         raise HTTPException(status_code=404, detail="Unknown server")
-    snap = get_server_snapshot(server.ip, retries=1)
-    thermal, power = snap["thermal"], snap["power"]
-    return {
-        "health": snap["health"],
-        "temperatures": thermal.get("Temperatures", []),
-        "fans": thermal.get("Fans", []),
-        "power_supplies": power.get("PowerSupplies", []),
-        "voltages": power.get("Voltages", []),
-        "redundancy": [*thermal.get("Redundancy", []), *power.get("Redundancy", [])],
-    }
+    return LiveSensors.from_snapshot(get_server_snapshot(server.ip, retries=1))
 
 @api.get("/servers/{server_id}")
 def get_server_db(session: SessionDep, server_id: str):

@@ -5,8 +5,16 @@ using Redfish. Collect temperatures from rack sensors and store them in database
 to create temperature history. It warns when airflow looks to be blocked and
 needs attention.
 
-The service also has a simple dashboard dashboard where you can see notifications, Servers
-and sensors.
+The service also has a dashboard with a rack view: every server is coloured by its
+intake temperature and grouped by sensor zone. Selecting a server opens a side panel
+with its temperature history, live Redfish readings (temperatures, fans, power
+supplies, redundancy) and hardware details. Active alerts are listed above the rack;
+health, fan, PSU, redundancy and airflow alerts resolve themselves on recovery.
+
+Dashboard API (all under `/api`): `GET /temperatures/latest`,
+`GET /servers/{id}/history?minutes=`, `GET /sensors/{id}/history?minutes=`
+(1-1440, unknown ids give 404) and `GET /servers/{id}/sensors` (live readings,
+fetched from the BMC on each call).
 
 The mockup servers copy and communicate via redfish while the Sensors use
 their own API.
