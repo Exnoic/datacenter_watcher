@@ -8,6 +8,7 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, Field, StringConstraints, model_validator
+from sqlalchemy import or_
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import col, select
 
@@ -39,6 +40,38 @@ def _unique_groups(groups: list[AdGroup]) -> list[AdGroup]:
     if len(names) != len(set(names)):
         raise ValueError("Duplicate AD group names")
     return groups
+
+
+# -- server search -------------------------------------------------------------
+
+SEARCH_MAX_LIMIT = 100
+
+
+def _like_pattern(q: str) -> str:
+    """Contains-match pattern with the user's own % and _ taken literally."""
+    escaped = q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    return f"%{escaped}%"
+
+
+@router.get("/config/servers")
+def search_servers(
+    session: SessionDep,
+    q: Annotated[str, Query(min_length=1, max_length=128)],
+    limit: Annotated[int, Query(ge=1, le=SEARCH_MAX_LIMIT)] = 25,
+    offset: Annotated[int, Query(ge=0)] = 0,
+):
+    """Servers whose name, IP or serial contains q (case-insensitive). Never lists without a query."""
+    q = q.strip()
+    if not q:
+        raise HTTPException(422, "Search text must not be blank")
+    pattern = _like_pattern(q)
+    match = or_(*(col(c).ilike(pattern, escape="\\") for c in (Server.name, Server.ip, Server.serial_number)))
+    rows = session.exec(select(Server).where(match).order_by(col(Server.name), col(Server.serial_number))
+                        .offset(offset).limit(limit + 1)).all()
+    return {
+        "items": [{"serial_number": s.serial_number, "name": s.name, "ip": s.ip} for s in rows[:limit]],
+        "has_more": len(rows) > limit,
+    }
 
 
 # -- credentials ---------------------------------------------------------------
@@ -223,9 +256,18 @@ class JobRequest(BaseModel):
         return self
 
 
-def _job_out(job: ConfigJob) -> dict:
+def _server_names(session, jobs: list[ConfigJob]) -> dict[str, str]:
+    serials = {j.server_serial for j in jobs}
+    if not serials:
+        return {}
+    rows = session.exec(select(Server.serial_number, Server.name).where(col(Server.serial_number).in_(serials)))
+    return dict(rows.all())
+
+
+def _job_out(job: ConfigJob, names: dict[str, str]) -> dict:
     return {
-        "id": job.id, "server_serial": job.server_serial, "status": job.status,
+        "id": job.id, "server_serial": job.server_serial,
+        "server_name": names.get(job.server_serial, job.server_serial), "status": job.status,
         "steps": job.steps, "error": job.error, "created_at": job.created_at,
         "started_at": job.started_at, "finished_at": job.finished_at,
     }
@@ -276,14 +318,16 @@ def create_jobs(session: SessionDep, body: JobRequest):
         jobs = config_jobs.submit_all(session, body.server_serials, login, request)
     except config_jobs.Busy as error:
         raise HTTPException(409, f"Already being configured: {error}") from error
-    return {"jobs": [_job_out(j) for j in jobs]}
+    names = _server_names(session, jobs)
+    return {"jobs": [_job_out(j, names) for j in jobs]}
 
 
 @router.get("/config-jobs")
 def list_jobs(session: SessionDep, limit: Annotated[int, Query(ge=1, le=500)] = 100):
     rows = session.exec(
         select(ConfigJob).order_by(col(ConfigJob.created_at).desc()).limit(limit)).all()
-    return [_job_out(j) for j in rows]
+    names = _server_names(session, rows)
+    return [_job_out(j, names) for j in rows]
 
 
 @router.get("/config-jobs/{job_id}")
@@ -291,4 +335,4 @@ def get_job(session: SessionDep, job_id: str):
     job = session.get(ConfigJob, job_id)
     if job is None:
         raise HTTPException(404, "Unknown job")
-    return _job_out(job)
+    return _job_out(job, _server_names(session, [job]))

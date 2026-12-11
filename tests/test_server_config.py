@@ -508,3 +508,59 @@ def test_concurrent_submits_for_one_server_create_one_job(env, monkeypatch):
     with Session(eng) as s:
         assert len(s.exec(select(ConfigJob)).all()) == 1
     wait_done(client, [j["id"] for j in client.get("/api/config-jobs").json()])
+
+
+class TestServerSearch:
+    def seed(self, eng):
+        add_server(eng, "SN-A1", "10.0.0.1", 0)
+        add_server(eng, "SN-B2", "10.0.1.2", 1)
+        add_server(eng, "100%_x", "192.168.0.9", 2)
+
+    def test_requires_query_and_never_lists_everything(self, env):
+        eng, client = env
+        self.seed(eng)
+        assert client.get("/api/config/servers").status_code == 422
+        assert client.get("/api/config/servers", params={"q": "   "}).status_code == 422
+
+    def test_matches_name_ip_serial_case_insensitive(self, env):
+        eng, client = env
+        self.seed(eng)
+        names = lambda q: [s["serial_number"] for s in client.get("/api/config/servers", params={"q": q}).json()["items"]]
+        assert names("sn-a") == ["SN-A1"]
+        assert names("10.0.1") == ["SN-B2"]
+        assert names("10.0.") == ["SN-A1", "SN-B2"]
+        assert names("nothing") == []
+
+    def test_wildcards_are_literal(self, env):
+        eng, client = env
+        self.seed(eng)
+        res = client.get("/api/config/servers", params={"q": "%_"}).json()
+        assert [s["serial_number"] for s in res["items"]] == ["100%_x"]
+        assert client.get("/api/config/servers", params={"q": "%"}).json()["items"][0]["serial_number"] == "100%_x"
+
+    def test_pagination(self, env):
+        eng, client = env
+        self.seed(eng)
+        first = client.get("/api/config/servers", params={"q": "s", "limit": 1}).json()
+        assert len(first["items"]) == 1 and first["has_more"] is True
+        last = client.get("/api/config/servers", params={"q": "s", "limit": 1, "offset": 1}).json()
+        assert last["items"][0]["serial_number"] != first["items"][0]["serial_number"]
+        assert client.get("/api/config/servers", params={"q": "s", "limit": 101}).status_code == 422
+
+    def test_requires_login(self, env):
+        import auth
+        main.app.dependency_overrides.pop(auth.current_user, None)
+        _, client = env
+        assert client.get("/api/config/servers", params={"q": "a"}).status_code in (401, 403)
+
+
+def test_jobs_carry_the_server_name(env):
+    eng, client = env
+    add_server(eng, "S9", "10.0.0.9")
+    with Session(eng) as s:
+        s.add(ConfigJob(id="j1", server_serial="S9", status="queued"))
+        s.add(ConfigJob(id="j2", server_serial="GONE", status="queued"))
+        s.commit()
+    names = {j["id"]: j["server_name"] for j in client.get("/api/config-jobs").json()}
+    assert names == {"j1": "S9", "j2": "GONE"}  # falls back to the serial when the server is deleted
+    assert client.get("/api/config-jobs/j1").json()["server_name"] == "S9"

@@ -1,6 +1,6 @@
 import { apiFetch, errorMessage, getJson } from "../api";
 import type {
-  AdTemplate, AdTemplateInput, ConfigJobRequest, CredentialInput, Job, StoredCredential,
+  AdTemplate, AdTemplateInput, ConfigJobRequest, CredentialInput, Job, ServerHit, StoredCredential,
 } from "./types";
 
 const JSON_HEADERS = { "Content-Type": "application/json" };
@@ -32,3 +32,9 @@ export const generatePassword = (length?: number) =>
 export const submitJobs = (req: ConfigJobRequest) => send<{ jobs: Job[] }>("POST", "/api/config-jobs", req);
 export const JOBS_LIMIT = 50;
 export const listJobs = () => getJson<Job[]>(`/api/config-jobs?limit=${String(JOBS_LIMIT)}`);
+
+export const SEARCH_LIMIT = 25;
+export const searchServers = (q: string, offset = 0, signal?: AbortSignal) =>
+  getJson<{ items: ServerHit[]; has_more: boolean }>(
+    `/api/config/servers?q=${encodeURIComponent(q)}&limit=${String(SEARCH_LIMIT)}&offset=${String(offset)}`,
+    signal ? { signal } : undefined);

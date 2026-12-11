@@ -1,25 +1,25 @@
 import { useCallback, useEffect, useState, type SyntheticEvent } from "react";
-import { getJson, toMessage } from "../api";
+import { toMessage } from "../api";
 import { listCredentials, listTemplates, submitJobs } from "../config/configApi";
-import type { AdTemplate, ConfigJobRequest, CredentialChoice, StoredCredential } from "../config/types";
+import type { AdTemplate, ConfigJobRequest, CredentialChoice, ServerHit, StoredCredential } from "../config/types";
 import { useJobs } from "../config/useJobs";
+import { useServerSearch } from "../config/useServerSearch";
 import { validateNetwork } from "../config/validation";
 import { CredentialStore } from "./CredentialStore";
 import { JobList } from "./JobList";
 import { TemplateManager } from "./TemplateManager";
-import type { Server } from "./types";
 
 type CredMode = "manual" | "stored";
 
 export function ConfigPage() {
-  const [servers, setServers] = useState<Server[]>([]);
   const [templates, setTemplates] = useState<AdTemplate[]>([]);
   const [creds, setCreds] = useState<StoredCredential[]>([]);
   const [loadError, setLoadError] = useState<string>();
   const { jobs, error: jobsError, refresh: refreshJobs } = useJobs();
 
   const [filter, setFilter] = useState("");
-  const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
+  // Selected servers are kept whole, so they stay visible whatever the current search shows.
+  const [selected, setSelected] = useState<ReadonlyMap<string, ServerHit>>(new Map());
   const [credMode, setCredMode] = useState<CredMode>("manual");
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
@@ -43,26 +43,27 @@ export function ConfigPage() {
   }, []);
 
   useEffect(() => {
-    getJson<Server[]>("/api/servers").then(setServers, (e: unknown) => { setLoadError(toMessage(e)); });
     reloadCreds();
     reloadTemplates();
   }, [reloadCreds, reloadTemplates]);
 
-  const visible = servers.filter((s) => s.name.toLowerCase().includes(filter.trim().toLowerCase()));
-  const toggle = (serial: string) => {
+  const query = filter.trim();
+  // Nothing is listed until the user types: the server table can hold thousands of rows.
+  const { hits, hasMore, searching, error: searchError } = useServerSearch(query);
+  const toggle = (server: ServerHit) => {
     setSelected((cur) => {
-      const next = new Set(cur);
-      if (!next.delete(serial)) next.add(serial);
+      const next = new Map(cur);
+      if (!next.delete(server.serial_number)) next.set(server.serial_number, server);
       return next;
     });
   };
-  const selectedServers = servers.filter((s) => selected.has(s.serial_number));
-  const nameFor = (serial: string) => servers.find((s) => s.serial_number === serial)?.name ?? serial;
+  const selectedServers = [...selected.values()];
+  const unselectedHits = hits.filter((s) => !selected.has(s.serial_number));
 
   const netErrors = changeNet ? validateNetwork({ ip, gateway, netmask }) : [];
   const netNeedsSingle = changeNet && selected.size > 1;
   // The network confirmation only holds for the exact servers and values it was given for.
-  const confirmKey = JSON.stringify([[...selected].sort(), ip.trim(), gateway.trim(), netmask.trim()]);
+  const confirmKey = JSON.stringify([[...selected.keys()].sort(), ip.trim(), gateway.trim(), netmask.trim()]);
   const confirmed = confirmedKey === confirmKey;
   const template = templates.find((t) => String(t.id) === templateId);
   const credentialReady = credMode === "stored" ? credId !== "" : username.trim() !== "" && password !== "";
@@ -78,7 +79,7 @@ export function ConfigPage() {
       let credential: CredentialChoice;
       if (credMode === "stored") credential = { credential_id: Number(credId) };
       else credential = { username: username.trim(), password };
-      const req: ConfigJobRequest = { server_serials: [...selected], credential };
+      const req: ConfigJobRequest = { server_serials: [...selected.keys()], credential };
       if (template) req.ad_groups = template.groups;
       if (changeNet) req.network = { ip: ip.trim(), gateway: gateway.trim(), netmask: netmask.trim() };
       const { jobs: created } = await submitJobs(req);
@@ -97,20 +98,36 @@ export function ConfigPage() {
       <form className="edit" onSubmit={(e) => void onSubmit(e)}>
         <fieldset>
           <legend>Servers ({selected.size} selected)</legend>
-          <label>Search servers by name
+          <label>Search servers by name, IP or serial
             <input value={filter} onChange={(e) => { setFilter(e.target.value); }} />
           </label>
-          <ul className="server-pick">
-            {visible.map((s) => (
+          {selectedServers.length > 0 && (
+            <ul className="server-pick" aria-label="Selected servers">
+              {selectedServers.map((s) => (
+                <li key={s.serial_number}>
+                  <label>
+                    <input type="checkbox" checked onChange={() => { toggle(s); }} /> {s.name} <span className="muted">{s.ip}</span>
+                  </label>
+                </li>
+              ))}
+            </ul>
+          )}
+          {query === "" && <p className="muted">Type to search servers.</p>}
+          {searching && <p className="muted" role="status">Searching…</p>}
+          {searchError && <p className="banner">Search failed: {searchError}</p>}
+          {query !== "" && !searching && !searchError && unselectedHits.length === 0 && (
+            <p className="muted">{hits.length === 0 ? "No servers match." : "No other servers match."}</p>
+          )}
+          <ul className="server-pick" aria-label="Search results">
+            {unselectedHits.map((s) => (
               <li key={s.serial_number}>
                 <label>
-                  <input type="checkbox" checked={selected.has(s.serial_number)}
-                    onChange={() => { toggle(s.serial_number); }} /> {s.name} <span className="muted">{s.ip}</span>
+                  <input type="checkbox" checked={false} onChange={() => { toggle(s); }} /> {s.name} <span className="muted">{s.ip}</span>
                 </label>
               </li>
             ))}
           </ul>
-          <p>Selected: {selectedServers.length ? selectedServers.map((s) => s.name).join(", ") : "none"}</p>
+          {hasMore && <p className="muted">More servers match. Narrow the search to see them.</p>}
         </fieldset>
 
         <fieldset>
@@ -185,7 +202,7 @@ export function ConfigPage() {
       <section className="panel-block">
         <h3>Jobs</h3>
         {jobsError && <p className="banner">Cannot load jobs: {jobsError}</p>}
-        <JobList jobs={jobs} nameFor={nameFor} />
+        <JobList jobs={jobs} />
       </section>
     </section>
   );
