@@ -22,6 +22,8 @@ describe("errorMessage", () => {
   it("falls back from detail to error to status", async () => {
     expect(await errorMessage(jsonResponse({ error: "bad" }, 400))).toBe("bad");
     expect(await errorMessage(jsonResponse({ detail: 5 }, 400))).toBe("HTTP 400");
+    expect(await errorMessage(jsonResponse({ detail: [{ msg: "too low" }, { msg: "bad zone" }, { x: 1 }] }, 422))).toBe("too low; bad zone");
+    expect(await errorMessage(jsonResponse({ detail: [{ x: 1 }] }, 422))).toBe("HTTP 422");
     expect(await errorMessage(jsonResponse(null, 500))).toBe("HTTP 500");
   });
 });

@@ -23,10 +23,10 @@ def session(tmp_path):
     event.remove(Temperature, "before_insert", _id)
 
 
-def _server(serial="S1"):
+def _server(serial="S1", position=0):
     return Server(serial_number=serial, name=serial, ip="x", model="m", health="OK",
                   bios_version="1", manufacturer="Dell", power_state="On",
-                  processor_model="p", memory="1", rack=1, position=0)
+                  processor_model="p", memory="1", rack=1, position=position)
 
 
 def _reading(minutes_ago, value, **source):
@@ -53,7 +53,7 @@ def test_latest_returns_newest_reading_per_source(session):
 
 
 def test_history_is_oldest_first_and_scoped_to_source(session):
-    session.add_all([_server("S1"), _server("S2")])
+    session.add_all([_server("S1"), _server("S2", 1)])
     session.commit()
     session.add_all([
         _reading(1, 3.0, server_serial="S1"),

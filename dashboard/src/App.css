@@ -180,3 +180,11 @@ section {
 
 .severity-critical .badge { color: #b3261e; }
 .severity-warning .badge { color: #8a5a00; }
+
+/* Edit form */
+.edit { display: grid; min-width: 0; gap: 8px; margin-top: 12px; font-size: 13px; }
+.edit label { min-width: 0; display: grid; gap: 2px; color: var(--muted); }
+.edit input { box-sizing: border-box; width: 100%; min-width: 0; padding: 4px 6px; font: inherit; color: var(--text, inherit); }
+.edit-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+button.zone-head { width: 100%; font: inherit; background: none; border: 0; cursor: pointer; text-align: left; }
+button.zone-head.selected { outline: 2px solid currentColor; }

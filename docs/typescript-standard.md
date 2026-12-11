@@ -24,7 +24,7 @@ Do not loosen a flag to make code compile; fix the code.
 ## Rules
 
 1. **No `any`.** Use `unknown` and narrow. No `// @ts-ignore`; `@ts-expect-error` only with a description.
-2. **Untyped data enters in one place.** Backend JSON goes through `getJson<T>` in `src/api.ts`, the only cast from `any`. Components never call `res.json()` directly. Keep API types in `src/components/types.ts` in sync with the backend models.
+2. **Untyped data enters in one place.** Backend JSON goes through `getJson<T>` in `src/api.ts`, the only cast from `any`. That cast is trusted: there is no runtime validation, so a backend change that breaks the declared shape will not be caught by the compiler. If a shape matters enough to guard, add a type guard or a schema validator at that boundary. Components never call `res.json()` directly. Keep API types in `src/components/types.ts` in sync with the backend models.
 3. **Prefer narrowing over casting.** `as` is for boundaries (like the one above) and test fixtures. Never `as unknown as X`.
 4. **Model states precisely.** Use string-literal unions (`"critical" | "warning"`), `interface` for object shapes, and `T | null` for values the API can omit. Check with `== null` or `?? ` rather than truthiness when `0` is valid.
 5. **Handle async failures.** Every promise is awaited, returned, or marked `void` with its errors handled inside. Failures surface in the UI, never as unhandled rejections.
