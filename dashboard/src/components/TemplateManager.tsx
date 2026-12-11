@@ -51,7 +51,7 @@ export function TemplateManager({ templates, onChanged }: Props) {
       <h3>AD group templates</h3>
       <ul>
         {templates.map((t) => (
-          <li key={t.id} className="row">
+          <li key={t.id} className="row-inline">
             <span>{t.name} <span className="muted">({t.groups.length} groups)</span></span>
             <span>
               <button type="button" onClick={() => { start(t); }}>Edit {t.name}</button>{" "}
@@ -88,7 +88,7 @@ export function TemplateManager({ templates, onChanged }: Props) {
           ))}
           <button type="button" onClick={() => { setGroups((gs) => [...gs, EMPTY_GROUP]); }}>Add group</button>
           {error && <p className="banner">{error}</p>}
-          <div className="row">
+          <div className="row-inline">
             <button type="submit">Save template</button>
             <button type="button" onClick={() => { setEditing(undefined); }}>Cancel</button>
           </div>

@@ -202,3 +202,11 @@ button.zone-head.selected { outline: 2px solid currentColor; }
 .steps { font-size: 13px; color: var(--muted); margin: 4px 0 0; }
 .nav-user { margin-left: auto; align-self: center; }
 .login { max-width: 320px; }
+/* Config page: .row is a 3-column sensor-list grid, so list rows here use a flex row instead. */
+.row-inline { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 14px; padding: 2px 0; }
+.row-inline > :first-child:not(button) { flex: 1 1 auto; min-width: 0; }
+.job .row-inline { justify-content: space-between; }
+/* `.edit input` is full width for text fields; checkboxes keep their natural size, inline with their text. */
+.edit input[type="checkbox"] { width: auto; }
+.edit label:has(> input[type="checkbox"]) { display: flex; align-items: center; gap: 6px; }
+.server-pick li { padding: 2px 0; }

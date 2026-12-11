@@ -11,7 +11,7 @@ export function JobList({ jobs, nameFor }: { jobs: Job[]; nameFor: (serial: stri
       <ul className="jobs">
         {recent.map((job) => (
           <li key={job.id} className={`job job-${job.status}`}>
-            <div className="row">
+            <div className="row-inline">
               <strong>{nameFor(job.server_serial)}</strong>
               <span className="badge">{job.status}</span>
             </div>
