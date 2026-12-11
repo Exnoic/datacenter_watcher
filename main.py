@@ -4,12 +4,15 @@ from pathlib import Path
 from typing import Annotated
 
 from apscheduler.schedulers.background import BackgroundScheduler
-from fastapi import APIRouter, FastAPI, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from sqlmodel import col, select
 
+import auth
+import config_jobs
 import db
+from config_api import router as config_router
 from db import SessionDep, create_db_and_tables, get_sensors_db, get_server_db_data, get_servers_db
 from errors import AuthFailed, ConnectionFailed, DeviceError, NotFound, Timeout
 from health_check import health_check_runner
@@ -26,6 +29,8 @@ STATUS = {NotFound: 404, AuthFailed: 502, Timeout: 504, ConnectionFailed: 503}
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     create_db_and_tables()
+    auth.bootstrap_admin()
+    config_jobs.start()
     scheduler = BackgroundScheduler()
     scheduler.add_job(
         health_check_runner, "interval", seconds=30, max_instances=1, coalesce=True
@@ -36,14 +41,21 @@ async def lifespan(app: FastAPI):
     yield
     scheduler.shutdown()
     runner.shutdown()
+    config_jobs.stop()
 
 
-app = FastAPI(lifespan=lifespan)
-api = APIRouter(prefix="/api")
+# the interactive docs and schema describe every admin endpoint: only served to logged-in users
+app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+api = APIRouter(prefix="/api", dependencies=[Depends(auth.same_origin), Depends(auth.current_user)])
 
-@app.post("/rack/create_zone/{rack}")
+@app.post("/rack/create_zone/{rack}",
+          dependencies=[Depends(auth.same_origin), Depends(auth.current_user)])
 async def create_zone(rack: int, session: SessionDep):
     return db.zone_creator_db(session, rack)
+
+@api.get("/openapi.json", include_in_schema=False)
+def openapi_schema():
+    return app.openapi()
 
 @api.get("/servers")
 def get_all_servers(session: SessionDep):
@@ -135,7 +147,9 @@ def device_error_handler(request: Request, exc: DeviceError):
         status_code=status, content={"error": type(exc).__name__, "detail": str(exc)}
     )
 
+app.include_router(auth.router)
 app.include_router(api)
+app.include_router(config_router)
 DASHBOARD_DIST = Path(__file__).parent / "dashboard" / "dist"
 if DASHBOARD_DIST.is_dir():
     app.mount("/", StaticFiles(directory=DASHBOARD_DIST, html=True), name="dashboard")

@@ -1,6 +1,6 @@
 from datetime import UTC, datetime
 
-from sqlalchemy import BigInteger, CheckConstraint, DateTime, Identity, UniqueConstraint
+from sqlalchemy import JSON, BigInteger, CheckConstraint, Column, DateTime, Identity, UniqueConstraint
 from sqlmodel import Field, SQLModel
 
 
@@ -58,3 +58,64 @@ class Notification(SQLModel, table=True):
     severity: str = Field(default="warning")  # critical or warning
     created_at: datetime = Field(default_factory=lambda: datetime.now(UTC), index=True, sa_type=DateTime(timezone=True))
     resolved_at: datetime | None = Field(default=None, sa_type=DateTime(timezone=True))
+
+
+def _now() -> datetime:
+    return datetime.now(UTC)
+
+
+class Credential(SQLModel, table=True):
+    """A named BMC login. The password is encrypted (see secrets_store), never returned."""
+
+    id: int | None = Field(default=None, primary_key=True)
+    name: str = Field(unique=True, index=True)
+    username: str
+    password_enc: str
+    created_at: datetime = Field(default_factory=_now, sa_type=DateTime(timezone=True))
+
+
+class AdTemplate(SQLModel, table=True):
+    """A reusable set of AD groups, each mapped to a BMC role."""
+
+    __tablename__ = "ad_template"
+
+    id: int | None = Field(default=None, primary_key=True)
+    name: str = Field(unique=True, index=True)
+    groups: list[dict] = Field(default_factory=list, sa_column=Column(JSON, nullable=False))
+
+
+class ConfigJob(SQLModel, table=True):
+    """Configuration of one server. Holds no secrets: the job's password lives in memory only."""
+
+    __tablename__ = "config_job"
+
+    id: str = Field(primary_key=True)
+    server_serial: str = Field(index=True)
+    status: str = Field(index=True)  # queued | running | succeeded | failed
+    request: dict = Field(default_factory=dict, sa_column=Column(JSON, nullable=False))
+    steps: list[dict] = Field(default_factory=list, sa_column=Column(JSON, nullable=False))
+    error: str | None = None
+    created_at: datetime = Field(default_factory=_now, sa_type=DateTime(timezone=True))
+    started_at: datetime | None = Field(default=None, sa_type=DateTime(timezone=True))
+    finished_at: datetime | None = Field(default=None, sa_type=DateTime(timezone=True))
+
+
+class AppUser(SQLModel, table=True):
+    """A dashboard login. The password is stored as a salted scrypt hash."""
+
+    __tablename__ = "app_user"
+
+    id: int | None = Field(default=None, primary_key=True)
+    username: str = Field(unique=True, index=True)
+    password_hash: str
+    created_at: datetime = Field(default_factory=_now, sa_type=DateTime(timezone=True))
+
+
+class AuthSession(SQLModel, table=True):
+    """A login session; only the SHA-256 of the cookie token is stored."""
+
+    __tablename__ = "auth_session"
+
+    token_hash: str = Field(primary_key=True)
+    user_id: int = Field(foreign_key="app_user.id", ondelete="CASCADE", index=True)
+    expires_at: datetime = Field(sa_type=DateTime(timezone=True))
