@@ -97,31 +97,53 @@ def latest_temperatures_db(session: Session):
 MAX_HISTORY_MINUTES = 30 * 24 * 60  # the hypertable keeps 90 days; the UI offers up to 30
 RAW_HISTORY_MINUTES = 120  # ranges up to this are returned as stored readings
 TARGET_POINTS = 360
+# Bucket widths (seconds) that divide a day, so buckets line up with hours and midnights and
+# TimescaleDB's default origin (2000-01-03 00:00 UTC, a whole number of days from the Unix
+# epoch) gives the same bucket starts as the epoch-based Python fallback.
+BUCKET_WIDTHS = (60, 120, 300, 600, 900, 1800, 3600, 7200, 14400, 21600, 43200, 86400)
 
 
 def history_bucket_seconds(minutes: int) -> int:
-    """Bucket width for a range: 0 (raw readings) for short ranges, else ~TARGET_POINTS buckets."""
+    """Bucket width for a range: 0 (raw readings) for short ranges, else the narrowest day-dividing
+    width that keeps the range within TARGET_POINTS buckets."""
     if minutes <= RAW_HISTORY_MINUTES:
         return 0
-    return -(-minutes * 60 // TARGET_POINTS // 60) * 60  # ceil to whole minutes
+    return next(w for w in BUCKET_WIDTHS if minutes * 60 / w <= TARGET_POINTS)
+
+
+def _history_source(server_serial: str | None, sensor_id: str | None):
+    return (
+        col(Temperature.server_serial) == server_serial
+        if server_serial is not None
+        else col(Temperature.sensor_id) == sensor_id
+    )
+
+
+def timescale_history_query(bucket: int, since: datetime, source):
+    """Bucketed average/min/max per ``time_bucket`` of ``bucket`` seconds, oldest first."""
+    ts = func.time_bucket(literal_column(f"interval '{int(bucket)} seconds'"),
+                          col(Temperature.timestamp)).label("ts")
+    return (
+        select(ts, func.avg(Temperature.value), func.min(Temperature.value),
+               func.max(Temperature.value))
+        .where(col(Temperature.timestamp) >= since, source)
+        .group_by(ts).order_by(ts)
+    )
 
 
 def temperature_history_db(
     session: Session, *, server_serial: str | None = None,
     sensor_id: str | None = None, minutes: int = 60,
 ):
-    """Oldest-first points ``{timestamp, value, min, max}``.
+    """Oldest-first points ``{timestamp, value, min, max}``; ``minutes`` is validated by the API.
 
-    Long ranges are downsampled to ~TARGET_POINTS buckets (value = average): with
+    Long ranges are downsampled to at most TARGET_POINTS buckets (value = average): with
     TimescaleDB's ``time_bucket`` inside the database, elsewhere (tests on SQLite) in Python.
+    The window starts at the beginning of the bucket containing ``now - minutes`` so the first
+    bucket is complete.
     """
-    minutes = max(1, min(minutes, MAX_HISTORY_MINUTES))
     since = datetime.now(UTC) - timedelta(minutes=minutes)
-    source = (
-        col(Temperature.server_serial) == server_serial
-        if server_serial is not None
-        else col(Temperature.sensor_id) == sensor_id
-    )
+    source = _history_source(server_serial, sensor_id)
     bucket = history_bucket_seconds(minutes)
     if bucket == 0:
         rows = session.exec(
@@ -130,19 +152,19 @@ def temperature_history_db(
         ).all()
         return [{"timestamp": r.timestamp, "value": r.value, "min": r.value, "max": r.value}
                 for r in rows]
-
+    since = datetime.fromtimestamp(int(since.timestamp()) // bucket * bucket, UTC)
     if session.get_bind().dialect.name == "postgresql":
-        ts = func.time_bucket(literal_column(f"interval '{bucket} seconds'"),
-                              col(Temperature.timestamp)).label("ts")
-        rows = session.exec(
-            select(ts, func.avg(Temperature.value), func.min(Temperature.value),
-                   func.max(Temperature.value))
-            .where(col(Temperature.timestamp) >= since, source)
-            .group_by(ts).order_by(ts)
-        ).all()
-        return [{"timestamp": t, "value": _f(avg), "min": _f(lo), "max": _f(hi)}
-                for t, avg, lo, hi in rows]
+        return history_timescale(session, bucket, since, source)
+    return history_python(session, bucket, since, source)
 
+
+def history_timescale(session: Session, bucket: int, since: datetime, source):
+    rows = session.exec(timescale_history_query(bucket, since, source)).all()
+    return [{"timestamp": t, "value": _f(avg), "min": _f(lo), "max": _f(hi)}
+            for t, avg, lo, hi in rows]
+
+
+def history_python(session: Session, bucket: int, since: datetime, source):
     raw = session.exec(
         select(Temperature).where(col(Temperature.timestamp) >= since, source)
         .order_by(col(Temperature.timestamp))

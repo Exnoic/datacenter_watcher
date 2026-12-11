@@ -1,5 +1,6 @@
-import { useState } from "react";
+import { useState, type MouseEvent } from "react";
 import { niceTicks } from "./niceTicks";
+import { timeTicks } from "./timeTicks";
 import { ALERT_TEMP, formatTemp, heatColor } from "../heat";
 import type { HistoryPoint } from "./types";
 
@@ -11,11 +12,11 @@ const PLOT_H = H - M.top - M.bottom;
 
 interface Plotted { t: number; point: HistoryPoint }
 
-function formatTime(ms: number, rangeMinutes: number): string {
+function formatTime(ms: number, byDay: boolean): string {
   const d = new Date(ms);
-  return rangeMinutes <= 1440
-    ? d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
-    : d.toLocaleDateString([], { month: "short", day: "numeric" });
+  return byDay
+    ? d.toLocaleDateString([], { month: "short", day: "numeric" })
+    : d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 }
 
 /**
@@ -44,7 +45,7 @@ export function TemperatureChart({ points, rangeMinutes, to, label }: {
   const yHi = yTicks[yTicks.length - 1] ?? 1;
   const x = (t: number) => M.left + ((t - from) / (to - from)) * PLOT_W;
   const y = (v: number) => M.top + (1 - (v - yLo) / (yHi - yLo)) * PLOT_H;
-  const xTicks = [0, 1, 2, 3, 4].map((i) => from + ((to - from) * i) / 4);
+  const { ticks: xTicks, byDay } = timeTicks(from, to);
 
   // Break the line where a reading is missing instead of drawing across the gap.
   const segments: Plotted[][] = [];
@@ -67,7 +68,7 @@ export function TemperatureChart({ points, rangeMinutes, to, label }: {
   const color = heatColor(last);
   const shown = hover == null ? undefined : numeric[hover];
 
-  function onMove(e: React.MouseEvent<SVGSVGElement>) {
+  function onMove(e: MouseEvent<SVGSVGElement>) {
     const box = e.currentTarget.getBoundingClientRect();
     const px = ((e.clientX - box.left) / box.width) * W;
     let best = 0;
@@ -88,8 +89,8 @@ export function TemperatureChart({ points, rangeMinutes, to, label }: {
             <text x={M.left - 6} y={y(v) + 4} textAnchor="end" className="chart-tick">{v}°</text>
           </g>
         ))}
-        {xTicks.map((t, i) => (
-          <text key={t} x={x(t)} y={H - 8} textAnchor={i === 0 ? "start" : i === xTicks.length - 1 ? "end" : "middle"} className="chart-tick">{formatTime(t, rangeMinutes)}</text>
+        {xTicks.map((t) => (
+          <text key={t} x={x(t)} y={H - 8} textAnchor="middle" className="chart-tick">{formatTime(t, byDay)}</text>
         ))}
         <line x1={M.left} x2={W - M.right} y1={y(ALERT_TEMP)} y2={y(ALERT_TEMP)} className="chart-alert" data-testid="alert-line" />
         <text x={W - M.right - 4} y={y(ALERT_TEMP) - 4} textAnchor="end" className="chart-alert-label">Alert {ALERT_TEMP}°C</text>

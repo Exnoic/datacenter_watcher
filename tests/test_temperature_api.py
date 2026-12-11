@@ -1,3 +1,4 @@
+import os
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -79,25 +80,30 @@ def test_short_ranges_return_raw_readings_with_min_max(session):
     assert (point["value"], point["min"], point["max"]) == (21.0, 21.0, 21.0)
 
 
-@pytest.mark.parametrize(("minutes", "bucket"), [(60, 0), (120, 0), (1440, 240), (10080, 1680), (43200, 7200)])
+@pytest.mark.parametrize(("minutes", "bucket"), [(60, 0), (120, 0), (121, 60), (1440, 300), (10080, 1800), (43200, 7200)])
 def test_bucket_width_targets_a_bounded_point_count(minutes, bucket):
     assert db.history_bucket_seconds(minutes) == bucket
-    if bucket:
+
+
+def test_every_range_gets_a_day_dividing_bucket_within_the_point_budget():
+    # Day-dividing widths make Timescale's origin (2000-01-03) and the Python epoch origin agree.
+    for minutes in range(db.RAW_HISTORY_MINUTES + 1, db.MAX_HISTORY_MINUTES + 1):
+        bucket = db.history_bucket_seconds(minutes)
+        assert 86400 % bucket == 0
         assert minutes * 60 / bucket <= db.TARGET_POINTS
 
 
 def test_long_ranges_are_averaged_into_buckets(session):
     session.add(_server())
     session.commit()
-    # 24h range => 240s buckets. Two readings ~1 min apart share a bucket; one is a gap (null).
-    base = datetime.now(UTC).replace(microsecond=0)
-    start = base - timedelta(hours=2)
-    start -= timedelta(seconds=int(start.timestamp()) % 240)  # align to a bucket edge
+    # 24h range => 300s buckets. Two readings in one bucket, a null-only bucket, a lone reading.
+    start = datetime.now(UTC).replace(microsecond=0) - timedelta(hours=2)
+    start -= timedelta(seconds=int(start.timestamp()) % 300)  # align to a bucket edge
     session.add_all([
         Temperature(timestamp=start + timedelta(seconds=10), value=20.0, server_serial="S1"),
         Temperature(timestamp=start + timedelta(seconds=70), value=30.0, server_serial="S1"),
-        Temperature(timestamp=start + timedelta(seconds=250), value=None, server_serial="S1"),
-        Temperature(timestamp=start + timedelta(seconds=500), value=25.0, server_serial="S1"),
+        Temperature(timestamp=start + timedelta(seconds=310), value=None, server_serial="S1"),
+        Temperature(timestamp=start + timedelta(seconds=650), value=25.0, server_serial="S1"),
     ])
     session.commit()
 
@@ -107,12 +113,78 @@ def test_long_ranges_are_averaged_into_buckets(session):
         (25.0, 20.0, 30.0), (None, None, None), (25.0, 25.0, 25.0),
     ]
     assert [p["timestamp"] for p in history] == sorted(p["timestamp"] for p in history)
+    assert all(int(p["timestamp"].timestamp()) % 300 == 0 for p in history)
 
 
-def test_timescale_query_uses_time_bucket():
+def test_first_bucket_is_complete(session):
+    session.add(_server())
+    session.commit()
+    # 24h range: a reading 24h + 1 min ago is outside the range but inside the first bucket
+    # (the window starts at that bucket's beginning), so the bucket's average is not partial.
+    since = datetime.now(UTC) - timedelta(hours=24)
+    first_edge = since.replace(microsecond=0) - timedelta(seconds=int(since.timestamp()) % 300)
+    session.add_all([
+        Temperature(timestamp=first_edge + timedelta(seconds=1), value=10.0, server_serial="S1"),
+        Temperature(timestamp=first_edge + timedelta(seconds=299), value=20.0, server_serial="S1"),
+    ])
+    session.commit()
+
+    (first, *_) = db.temperature_history_db(session, server_serial="S1", minutes=1440)
+
+    assert first["timestamp"] == first_edge
+    assert first["value"] == 15.0
+
+
+def test_timescale_statement_is_the_one_production_runs():
     from sqlalchemy.dialects import postgresql
-    from sqlmodel import col, select
-    from sqlalchemy import func, literal_column
-    ts = func.time_bucket(literal_column("interval '240 seconds'"), col(Temperature.timestamp))
-    sql = str(select(ts).compile(dialect=postgresql.dialect()))
-    assert "time_bucket(interval '240 seconds', temperature.timestamp)" in sql
+    from sqlmodel import col
+
+    stmt = db.timescale_history_query(1800, datetime(2026, 1, 1, tzinfo=UTC), col(Temperature.sensor_id) == "T1")
+    sql = str(stmt.compile(dialect=postgresql.dialect()))
+    assert "time_bucket(interval '1800 seconds', temperature.timestamp)" in sql
+    assert "avg(temperature.value)" in sql and "GROUP BY" in sql and "ORDER BY" in sql
+
+
+TIMESCALE_URL = os.environ.get("TIMESCALE_TEST_URL")
+
+
+@pytest.mark.skipif(not TIMESCALE_URL, reason="needs a TimescaleDB: set TIMESCALE_TEST_URL")
+def test_timescale_and_python_buckets_agree_for_every_range():
+    """Runs against real TimescaleDB in CI: both paths must return identical points."""
+    from sqlmodel import col
+
+    eng = create_engine(TIMESCALE_URL)
+    with eng.begin() as conn:
+        conn.exec_driver_sql("CREATE EXTENSION IF NOT EXISTS timescaledb")
+        conn.exec_driver_sql("DROP TABLE IF EXISTS temperature, sensor, server CASCADE")
+    SQLModel.metadata.create_all(eng)
+    ids = iter(range(1, 10_000_000))
+
+    @event.listens_for(Temperature, "before_insert")
+    def _id(mapper, connection, target):
+        target.id = next(ids)
+
+    try:
+        with Session(eng) as s:
+            s.add(_server())
+            s.commit()
+            now = datetime.now(UTC)
+            s.add_all(
+                Temperature(timestamp=now - timedelta(minutes=3 * i), server_serial="S1",
+                            value=None if i % 17 == 0 else 20 + (i % 40) / 4)
+                for i in range(0, 31 * 24 * 20)
+            )
+            s.commit()
+            for minutes in (180, 1440, 10080, 43200):
+                bucket = db.history_bucket_seconds(minutes)
+                since = datetime.fromtimestamp(
+                    int((now - timedelta(minutes=minutes)).timestamp()) // bucket * bucket, UTC)
+                source = col(Temperature.server_serial) == "S1"
+                ts = db.history_timescale(s, bucket, since, source)
+                py = db.history_python(s, bucket, since, source)
+                assert [p["timestamp"] for p in ts] == [p["timestamp"] for p in py], minutes
+                for a, b in zip(ts, py, strict=True):
+                    for k in ("value", "min", "max"):
+                        assert a[k] == pytest.approx(b[k]), (minutes, k)
+    finally:
+        event.remove(Temperature, "before_insert", _id)
