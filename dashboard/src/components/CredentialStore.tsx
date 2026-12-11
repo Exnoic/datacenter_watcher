@@ -40,7 +40,7 @@ export function CredentialStore({ credentials, onChanged }: Props) {
       <p className="muted">Stored BMC logins are encrypted by the backend and can be picked above instead of typing them. Jobs never change a BMC password: a generated password is only stored here, so set the same password on the BMC itself.</p>
       <ul>
         {credentials.map((c) => (
-          <li key={c.id} className="row">
+          <li key={c.id} className="row-inline">
             <span>{c.name} <span className="muted">({c.username})</span></span>
             {confirmDelete === c.id ? (
               <span>
@@ -60,7 +60,7 @@ export function CredentialStore({ credentials, onChanged }: Props) {
           <input type={showPw ? "text" : "password"} value={password} autoComplete="new-password"
             onChange={(e) => { setPassword(e.target.value); }} />
         </label>
-        <div className="row">
+        <div className="row-inline">
           <button type="button" onClick={() => void onGenerate()}>Generate strong password</button>
           <label><input type="checkbox" checked={showPw} onChange={(e) => { setShowPw(e.target.checked); }} /> Show password</label>
         </div>
