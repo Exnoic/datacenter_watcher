@@ -1,10 +1,12 @@
 from datetime import UTC, datetime
 
-from sqlalchemy import BigInteger, CheckConstraint, DateTime, Identity
+from sqlalchemy import BigInteger, CheckConstraint, DateTime, Identity, UniqueConstraint
 from sqlmodel import Field, SQLModel
 
 
 class Server(SQLModel, table=True):
+    __table_args__ = (UniqueConstraint("rack", "position", name="server_rack_position_key"),)
+
     serial_number: str = Field(primary_key=True)
     name: str = Field(index=True)
     ip: str = Field(index=True)

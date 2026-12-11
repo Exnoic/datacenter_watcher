@@ -65,6 +65,10 @@ def rise_temp(session: Session, device: Server | Sensor, minutes: int = 1):
     return last - first
 
 
+def airflow_key(sensor: Sensor) -> str:
+    return f"airflow:sensor{sensor.sensor_id}:rack{sensor.rack}"
+
+
 def air_flow_blocked(sensors: list[Sensor]):
     RISE_THRESHOLD = 3.0
     STABLE_THRESHOLD = 1.0
@@ -72,7 +76,7 @@ def air_flow_blocked(sensors: list[Sensor]):
     posible_blockage = False
     with Session(engine) as session:
         for sensor in sensors:
-            key=f"airflow:sensor{sensor.sensor_id}:rack{sensor.rack}"
+            key = airflow_key(sensor)
             a_sensor_rise = rise_temp(session, sensor)
             if a_sensor_rise is None or a_sensor_rise < RISE_THRESHOLD:
                 resolve_notification(key)

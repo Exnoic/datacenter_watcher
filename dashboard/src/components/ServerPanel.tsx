@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { COOL, HOT, formatTemp, heatColor } from "../heat";
+import { EditForm } from "./EditForm";
 import type { HistoryPoint, LiveSensors, Server, Status } from "./types";
 
 const REFRESH_MS = 10000;
@@ -9,7 +10,7 @@ function tone(status?: Status): string {
   return (status?.health ?? "unknown").toLowerCase();
 }
 
-export function ServerPanel({ server, onClose }: { server: Server; onClose: () => void }) {
+export function ServerPanel({ server, onClose, onSaved }: { server: Server; onClose: () => void; onSaved: () => void }) {
   const [live, setLive] = useState<LiveSensors>();
   const [history, setHistory] = useState<HistoryPoint[]>([]);
   const [error, setError] = useState<string>();
@@ -70,6 +71,14 @@ export function ServerPanel({ server, onClose }: { server: Server; onClose: () =
         </div>
         <button type="button" onClick={onClose} aria-label="Close panel">✕</button>
       </header>
+
+      <EditForm
+        url={`/api/servers/${serial}`}
+        nameField="name"
+        name={server.name}
+        placement={server}
+        onSaved={onSaved}
+      />
 
       <Sparkline points={history} />
 

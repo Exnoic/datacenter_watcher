@@ -5,13 +5,17 @@ type Props = {
   servers: Server[];
   sensors: Sensor[];
   temps: LatestTemperatures;
-  selected?: string;
-  onSelect: (serial: string) => void;
+  selection?: Selection;
+  onSelect: (selection: Selection) => void;
 };
 
-export function RackView({ servers, sensors, temps, selected, onSelect }: Props) {
+export type Selection = { kind: "server" | "sensor"; id: string };
+
+export function RackView({ servers, sensors, temps, selection, onSelect }: Props) {
   const valueOf = (list: LatestTemperatures["servers"], id: string) =>
     list.find((r) => r.id === id)?.value ?? null;
+
+  const isSelected = (kind: Selection["kind"], id: string) => selection?.kind === kind && selection.id === id;
 
   const racks = [...new Set(servers.map((s) => s.rack))].sort((a, b) => a - b);
 
@@ -29,12 +33,17 @@ export function RackView({ servers, sensors, temps, selected, onSelect }: Props)
               return (
                 <div className="zone" key={zone}>
                   {sensor && (
-                    <div className="zone-head">
+                    <button
+                      type="button"
+                      className={`zone-head${isSelected("sensor", sensor.sensor_id) ? " selected" : ""}`}
+                      aria-pressed={isSelected("sensor", sensor.sensor_id)}
+                      onClick={() => onSelect({ kind: "sensor", id: sensor.sensor_id })}
+                    >
                       <span>{sensor.location || `Zone ${zone}`}</span>
                       <span className="zone-temp" style={{ color: heatColor(zoneTemp) }}>
                         {formatTemp(zoneTemp)}
                       </span>
-                    </div>
+                    </button>
                   )}
                   {inRack.filter((s) => s.zone === zone).map((s) => {
                     const temp = valueOf(temps.servers, s.serial_number);
@@ -42,9 +51,9 @@ export function RackView({ servers, sensors, temps, selected, onSelect }: Props)
                       <button
                         type="button"
                         key={s.serial_number}
-                        className={`slot${selected === s.serial_number ? " selected" : ""}`}
-                        aria-pressed={selected === s.serial_number}
-                        onClick={() => onSelect(s.serial_number)}
+                        className={`slot${isSelected("server", s.serial_number) ? " selected" : ""}`}
+                        aria-pressed={isSelected("server", s.serial_number)}
+                        onClick={() => onSelect({ kind: "server", id: s.serial_number })}
                       >
                         <span className={`health health-${s.health.toLowerCase()}`} title={s.health} />
                         <span className="slot-pos">U{s.position + 1}</span>

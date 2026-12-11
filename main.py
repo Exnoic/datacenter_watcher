@@ -13,6 +13,7 @@ import db
 from db import SessionDep, create_db_and_tables, get_sensors_db, get_server_db_data, get_servers_db
 from errors import AuthFailed, ConnectionFailed, DeviceError, NotFound, Timeout
 from health_check import health_check_runner
+from inventory import PlacementError, SensorUpdate, ServerUpdate, update_sensor, update_server
 from models import Notification, Sensor
 from notifications import is_auto_managed, resolve_notification
 from poller import PollerRunner
@@ -86,6 +87,23 @@ def server_sensors(session: SessionDep, server_id: str):
 @api.get("/servers/{server_id}")
 def get_server_db(session: SessionDep, server_id: str):
     return get_server_db_data(server_id, session)
+
+@api.patch("/servers/{server_id}")
+def edit_server(session: SessionDep, server_id: str, update: ServerUpdate):
+    try:
+        server = update_server(session, server_id, update)
+    except PlacementError as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
+    if server is None:
+        raise HTTPException(status_code=404, detail="Unknown server")
+    return server
+
+@api.patch("/sensors/{sensor_id}")
+def edit_sensor(session: SessionDep, sensor_id: str, update: SensorUpdate):
+    sensor = update_sensor(session, sensor_id, update)
+    if sensor is None:
+        raise HTTPException(status_code=404, detail="Unknown sensor")
+    return sensor
 
 @api.get("/notifications")
 def active_alerts(session: SessionDep):
