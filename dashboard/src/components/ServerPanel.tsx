@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { getJson, toMessage } from "../api";
 import { COOL, HOT, formatTemp, heatColor } from "../heat";
 import type { HistoryPoint, LiveSensors, Server, Status } from "./types";
 
@@ -25,10 +26,14 @@ export function ServerPanel({ server, onClose }: { server: Server; onClose: () =
   useEffect(() => {
     let cancelled = false;
     async function load() {
-      const res = await fetch(`/api/servers/${serial}/history?minutes=60`).catch(() => null);
-      if (res?.ok && !cancelled) setHistory(await res.json());
+      try {
+        const points = await getJson<HistoryPoint[]>(`/api/servers/${serial}/history?minutes=60`);
+        if (!cancelled) setHistory(points);
+      } catch {
+        // Keep showing the last good history; the live-readings banner reports API trouble.
+      }
     }
-    load();
+    void load();
     const id = setInterval(load, REFRESH_MS);
     return () => {
       cancelled = true;
@@ -40,21 +45,16 @@ export function ServerPanel({ server, onClose }: { server: Server; onClose: () =
     let cancelled = false;
     async function load() {
       try {
-        const res = await fetch(`/api/servers/${serial}/sensors`);
-        if (!res.ok) {
-          const body = await res.json().catch(() => ({}));
-          throw new Error(body.detail ?? body.error ?? `HTTP ${res.status}`);
-        }
-        const data = await res.json();
+        const data = await getJson<LiveSensors>(`/api/servers/${serial}/sensors`);
         if (cancelled) return;
         setLive(data);
         setError(undefined);
       } catch (err) {
-        if (!cancelled) setError((err as Error).message);
+        if (!cancelled) setError(toMessage(err));
       }
     }
-    load();
-    const id = setInterval(load, REFRESH_MS);
+    void load();
+    const id = setInterval(() => void load(), REFRESH_MS);
     return () => {
       cancelled = true;
       clearInterval(id);
@@ -124,7 +124,7 @@ function Group({ title, children }: { title: string; children: React.ReactNode }
   );
 }
 
-function Row({ name, value, status, color }: { name: string; value: string; status?: Status; color?: string }) {
+function Row({ name, value, status, color }: { name: string; value: string; status?: Status; color?: string | undefined }) {
   return (
     <div className="row">
       <span className={`health health-${tone(status)}`} title={status?.health ?? "unknown"} />

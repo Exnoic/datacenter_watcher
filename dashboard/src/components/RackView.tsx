@@ -1,13 +1,13 @@
 import { formatTemp, heatColor } from "../heat";
 import type { LatestTemperatures, Sensor, Server } from "./types";
 
-type Props = {
+interface Props {
   servers: Server[];
   sensors: Sensor[];
   temps: LatestTemperatures;
-  selected?: string;
+  selected?: string | undefined;
   onSelect: (serial: string) => void;
-};
+}
 
 export function RackView({ servers, sensors, temps, selected, onSelect }: Props) {
   const valueOf = (list: LatestTemperatures["servers"], id: string) =>
@@ -44,7 +44,9 @@ export function RackView({ servers, sensors, temps, selected, onSelect }: Props)
                         key={s.serial_number}
                         className={`slot${selected === s.serial_number ? " selected" : ""}`}
                         aria-pressed={selected === s.serial_number}
-                        onClick={() => onSelect(s.serial_number)}
+                        onClick={() => {
+                          onSelect(s.serial_number);
+                        }}
                       >
                         <span className={`health health-${s.health.toLowerCase()}`} title={s.health} />
                         <span className="slot-pos">U{s.position + 1}</span>

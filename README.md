@@ -73,6 +73,12 @@ cd dashboard
 npm install
 npm run dev
 ```
+
+Dashboard checks (typecheck, lint, unit tests); see [docs/typescript-standard.md](docs/typescript-standard.md):
+```bash
+cd dashboard
+npm run check
+```
 To start airflow blockage scenario.
 ```bash
 curl -X POST http://127.0.0.1:8100/api/scenarios/rising-temperature/start \

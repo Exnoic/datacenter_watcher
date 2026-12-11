@@ -1,3 +1,5 @@
+import { useState } from "react";
+import { errorMessage, toMessage } from "../api";
 import type { Notification } from "./types";
 
 const KIND_LABELS: Record<string, string> = {
@@ -15,17 +17,21 @@ export function Notifications({ notifications, onResolved }: {
   notifications: Notification[];
   onResolved: () => void;
 }) {
-  async function handleResolve (notify_key: string) {
-    const res = await fetch(`/api/notification/${encodeURIComponent(notify_key)}/resolve`, {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-    })
-    if (!res.ok) {
-      const error = await res.json().catch(() => ({}));
-      throw new Error(error.detail ?? `HTTP ${res.status}`);
+  const [resolveError, setResolveError] = useState<string>();
+
+  async function handleResolve(notifyKey: string) {
+    try {
+      const res = await fetch(`/api/notification/${encodeURIComponent(notifyKey)}/resolve`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+      });
+      if (!res.ok) throw new Error(await errorMessage(res));
+      setResolveError(undefined);
+      onResolved();
+    } catch (err) {
+      setResolveError(toMessage(err));
     }
-    onResolved();
-  };
+  }
   if (notifications.length === 0) return <p className="all-clear">All clear: no active alerts</p>;
   const groups = new Map<string, Notification[]>();
   for (const n of notifications) {
@@ -38,6 +44,7 @@ export function Notifications({ notifications, onResolved }: {
   return (
     <section className="notifications">
       <h2>Active alerts</h2>
+      {resolveError && <p className="banner" role="alert">Could not resolve alert: {resolveError}</p>}
       {ordered.map(([kind, items]) => (
         <div key={kind}>
           <h3>{KIND_LABELS[kind] ?? kind} ({items.length})</h3>
@@ -49,7 +56,7 @@ export function Notifications({ notifications, onResolved }: {
                 {AUTO_MANAGED.has(n.kind) ? (
                   <span className="auto-clear">clears itself on recovery</span>
                 ) : (
-                  <button type="button" onClick={() => handleResolve(n.key)}>
+                  <button type="button" onClick={() => void handleResolve(n.key)}>
                     Resolve
                   </button>
                 )}

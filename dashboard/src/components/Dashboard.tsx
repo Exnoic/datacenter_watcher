@@ -29,15 +29,19 @@ export function Dashboard() {
           sensors={sensors}
           temps={temps}
           selected={selected}
-          onSelect={(id) => setSelected(id === selected ? undefined : id)}
+          onSelect={(id) => {
+            setSelected(id === selected ? undefined : id);
+          }}
         />
-        {server && <ServerPanel key={server.serial_number} server={server} onClose={() => setSelected(undefined)} />}
+        {server && <ServerPanel key={server.serial_number} server={server} onClose={() => {
+          setSelected(undefined);
+        }} />}
       </div>
     </section>
   );
 }
 
-function Stat({ label, value, tone }: { label: string; value: string; tone?: "bad" }) {
+function Stat({ label, value, tone }: { label: string; value: string; tone?: "bad" | undefined }) {
   return (
     <div className={`stat${tone ? ` ${tone}` : ""}`}>
       <span className="stat-value">{value}</span>
