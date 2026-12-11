@@ -148,11 +148,30 @@ def test_timescale_statement_is_the_one_production_runs():
 TIMESCALE_URL = os.environ.get("TIMESCALE_TEST_URL")
 
 
+def _require_throwaway_db(url: str) -> None:
+    """The parity test drops the app tables, so it must never run against a real database."""
+    from sqlalchemy.engine import make_url
+
+    assert (make_url(url).database or "").endswith("_test"), \
+        "TIMESCALE_TEST_URL must point at a throwaway database whose name ends in _test"
+
+
+@pytest.mark.parametrize("url", ["postgresql+psycopg://u:p@h/datacenter", "postgresql+psycopg://u:p@h/"])
+def test_parity_test_refuses_a_non_test_database(url):
+    with pytest.raises(AssertionError, match="_test"):
+        _require_throwaway_db(url)
+
+
+def test_parity_test_accepts_a_test_database():
+    _require_throwaway_db("postgresql+psycopg://u:p@h/datacenter_test")
+
+
 @pytest.mark.skipif(not TIMESCALE_URL, reason="needs a TimescaleDB: set TIMESCALE_TEST_URL")
 def test_timescale_and_python_buckets_agree_for_every_range():
     """Runs against real TimescaleDB in CI: both paths must return identical points."""
     from sqlmodel import col
 
+    _require_throwaway_db(TIMESCALE_URL)
     eng = create_engine(TIMESCALE_URL)
     with eng.begin() as conn:
         conn.exec_driver_sql("CREATE EXTENSION IF NOT EXISTS timescaledb")
@@ -188,3 +207,4 @@ def test_timescale_and_python_buckets_agree_for_every_range():
                         assert a[k] == pytest.approx(b[k]), (minutes, k)
     finally:
         event.remove(Temperature, "before_insert", _id)
+
