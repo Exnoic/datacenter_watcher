@@ -200,3 +200,5 @@ button.zone-head.selected { outline: 2px solid currentColor; }
 .job-failed { border-color: #d93025; }
 .job-succeeded { border-color: #1e8e3e; }
 .steps { font-size: 13px; color: var(--muted); margin: 4px 0 0; }
+.nav-user { margin-left: auto; align-self: center; }
+.login { max-width: 320px; }

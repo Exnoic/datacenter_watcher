@@ -1,3 +1,4 @@
+import { onUnauthorized } from "../api";
 import { jsonResponse } from "../test/fixtures";
 import { deleteTemplate, listJobs, generatePassword, submitJobs, updateTemplate } from "./configApi";
 
@@ -35,4 +36,13 @@ it("asks for a bounded job list", async () => {
   vi.stubGlobal("fetch", fetchMock);
   await listJobs();
   expect(fetchMock).toHaveBeenCalledWith("/api/config-jobs?limit=50", undefined);
+});
+
+it("sends the user back to login when a delete is answered 401", async () => {
+  const listener = vi.fn();
+  const off = onUnauthorized(listener);
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(jsonResponse({ detail: "no session" }, 401)));
+  await expect(deleteTemplate(1)).rejects.toThrow("no session");
+  expect(listener).toHaveBeenCalledTimes(1);
+  off();
 });

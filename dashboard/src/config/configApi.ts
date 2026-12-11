@@ -1,4 +1,4 @@
-import { errorMessage, getJson } from "../api";
+import { apiFetch, errorMessage, getJson } from "../api";
 import type {
   AdTemplate, AdTemplateInput, ConfigJobRequest, CredentialInput, Job, StoredCredential,
 } from "./types";
@@ -14,7 +14,7 @@ function send<T>(method: string, url: string, body?: unknown): Promise<T> {
 
 /** DELETE endpoints answer 204 with no body, so they bypass the JSON helper's parse. */
 async function remove(url: string): Promise<void> {
-  const res = await fetch(url, { method: "DELETE" });
+  const res = await apiFetch(url, { method: "DELETE" });
   if (!res.ok) throw new Error(await errorMessage(res, url));
 }
 
