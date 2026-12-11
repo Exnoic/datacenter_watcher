@@ -16,6 +16,19 @@ Dashboard API (all under `/api`): `GET /temperatures/latest`,
 (1-1440, unknown ids give 404) and `GET /servers/{id}/sensors` (live readings,
 fetched from the BMC on each call).
 
+Alert rules are configurable on the Server configuration page. Every server and room
+sensor alerts when its temperature goes above its own limit, or above the global default
+(32 °C) when it has none. A limit can be set on the server/sensor page, or for many
+devices at once on the config page; `PUT /api/servers/temp-threshold` and
+`PUT /api/sensors/temp-threshold` take `{ids, threshold}` (null restores the default;
+10-60 °C). `GET/PUT /api/settings` hold the default limit, the clear margin, the airflow rise (°C per
+minute, default 3) and switches for the temperature and airflow alert types. Temperature
+alerts are debounced like the other faults (3 readings to raise, 2 to clear) and resolve
+themselves once the reading is `temp_clear_margin` (default 1 °C) below the limit, so a
+reading hovering at the limit doesn't flap. Turning a type off resolves its alerts. Rules
+are cached for up to 5 s in each process, so a change applies within a few seconds.
+The same limit is drawn as the dashed line on the temperature graph.
+
 The mockup servers copy and communicate via redfish while the Sensors use
 their own API.
 

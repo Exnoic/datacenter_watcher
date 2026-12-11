@@ -20,6 +20,8 @@ class Server(SQLModel, table=True):
     rack: int
     position: int
     zone: int = Field(default = 0)
+    # Intake alert limit in °C; None means the global default (AlertSettings).
+    temp_threshold: float | None = Field(default=None)
 
 
 class Sensor(SQLModel, table=True):
@@ -29,6 +31,8 @@ class Sensor(SQLModel, table=True):
     rack: int
     position: int
     zone: int = Field(default = 0)
+    # Air temperature alert limit in °C; None means the global default.
+    temp_threshold: float | None = Field(default=None)
 
 class Temperature(SQLModel, table=True):
     __table_args__ = (
@@ -119,3 +123,17 @@ class AuthSession(SQLModel, table=True):
     token_hash: str = Field(primary_key=True)
     user_id: int = Field(foreign_key="app_user.id", ondelete="CASCADE", index=True)
     expires_at: datetime = Field(sa_type=DateTime(timezone=True))
+
+
+class AlertSettings(SQLModel, table=True):
+    """Global alert rules: one row, id 1. A missing row means all defaults."""
+
+    __tablename__ = "alert_settings"
+
+    id: int = Field(default=1, primary_key=True)
+    default_temp_threshold: float = Field(default=32.0)
+    temperature_enabled: bool = Field(default=True)
+    airflow_enabled: bool = Field(default=True)
+    airflow_rise_delta: float = Field(default=3.0)
+    # An alert resolves only once the reading is this far below its limit (stops flapping).
+    temp_clear_margin: float = Field(default=1.0)

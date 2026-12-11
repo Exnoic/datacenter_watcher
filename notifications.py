@@ -14,6 +14,7 @@ SEVERITY = {
     "health": "critical",
     "fan": "warning",
     "airflow": "warning",
+    "temperature": "warning",
 }
 
 

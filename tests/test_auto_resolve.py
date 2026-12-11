@@ -8,6 +8,7 @@ from sqlmodel import Session, SQLModel, col, create_engine, select
 import health_check
 import notifications
 from models import Notification, Sensor, Server, Temperature
+from thresholds import AlertRules
 
 _ids = itertools.count(1)
 
@@ -70,7 +71,7 @@ def test_airflow_alert_resolves_when_temperature_stabilises(engine):
         sensors = [low, high]
         key = "airflow:sensorlow:rack1"
 
-        health_check.air_flow_blocked(sensors)
+        health_check.air_flow_blocked(sensors, AlertRules())
         n = notes(engine, key)
         assert len(n) == 1 and n[0].resolved_at is None
         assert notes(engine, "airflow:sensorhigh:rack1") == []
@@ -81,7 +82,7 @@ def test_airflow_alert_resolves_when_temperature_stabilises(engine):
         s.commit()
         add_temps(s, "low", [25, 25, 25.1])
 
-        health_check.air_flow_blocked(sensors)
+        health_check.air_flow_blocked(sensors, AlertRules())
         assert notes(engine, key)[0].resolved_at is not None
 
 
@@ -93,12 +94,12 @@ def test_airflow_alert_resolves_when_zone_above_also_rises(engine):
         s.commit()
         add_temps(s, "low", [20, 22, 25])
         add_temps(s, "high", [20, 20, 20])
-        health_check.air_flow_blocked([low, high])
+        health_check.air_flow_blocked([low, high], AlertRules())
         key = "airflow:sensorlow:rack1"
         assert notes(engine, key)[0].resolved_at is None
 
         add_temps(s, "high", [24, 26, 28])  # whole rack heating: not a blockage
-        health_check.air_flow_blocked([low, high])
+        health_check.air_flow_blocked([low, high], AlertRules())
         assert notes(engine, key)[0].resolved_at is not None
 
 
@@ -111,7 +112,7 @@ def test_runner_resolves_airflow_for_sensor_that_stopped_rising(engine, monkeypa
         s.commit()
         add_temps(s, "low", [20, 22, 25])
         add_temps(s, "high", [20, 20, 20])
-        health_check.air_flow_blocked(s.exec(select(Sensor)).all())
+        health_check.air_flow_blocked(s.exec(select(Sensor)).all(), AlertRules())
 
     readings = {"low": 25.0, "high": 20.0}
     monkeypatch.setattr(health_check, "get_sensor_temp", lambda ip: readings["low"])

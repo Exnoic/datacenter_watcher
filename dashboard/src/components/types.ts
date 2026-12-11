@@ -14,6 +14,8 @@ export interface Server {
   rack: number;
   position: number;
   zone: number;
+  /** Own alert limit in °C; null = the global default. */
+  temp_threshold: number | null;
 }
 
 export interface Sensor {
@@ -23,6 +25,7 @@ export interface Sensor {
   rack: number;
   position: number;
   zone: number;
+  temp_threshold: number | null;
 }
 
 export interface Temperature {
@@ -57,4 +60,23 @@ export interface LiveSensors {
   fans: { name: string; reading: number | null; units: string | null; status: Status }[];
   power_supplies: { name: string; output_watts: number | null; status: Status }[];
   redundancy: { name: string; mode: string | null; status: Status }[];
+}
+
+/** Global alert rules (GET/PUT /api/settings). */
+export interface AlertSettings {
+  default_temp_threshold: number;
+  temperature_enabled: boolean;
+  airflow_enabled: boolean;
+  airflow_rise_delta: number;
+  temp_clear_margin: number;
+  limits: {
+    temp_threshold: [number, number]; airflow_rise_delta: [number, number]; temp_clear_margin: [number, number];
+  };
+}
+export type AlertSettingsInput = Omit<AlertSettings, "limits">;
+
+/** The limit shown on a device's chart: its own, else the default; null when unknown or alerts are off. */
+export function effectiveThreshold(own: number | null, settings: AlertSettings | null): number | null {
+  if (settings && !settings.temperature_enabled) return null;
+  return own ?? settings?.default_temp_threshold ?? null;
 }

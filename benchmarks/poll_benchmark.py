@@ -12,6 +12,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 from models import Server
 from poller import Poller
+from thresholds import AlertRules
 
 
 def make_server(i: int, port: int, per_rack: int) -> Server:
@@ -36,6 +37,7 @@ def main() -> None:
         record_fn=lambda s, o: None,
         send=lambda k, m: raised.append(k),
         resolve=lambda k: resolved.append(k),
+        rules_fn=AlertRules,
     )
     servers = [make_server(i, args.base_port + i, 10) for i in range(args.count)]
     start = time.monotonic()

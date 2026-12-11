@@ -12,5 +12,3 @@ export function formatTemp(value: number | null | undefined): string {
   return value == null ? "n/a" : `${value.toFixed(1)}°C`;
 }
 
-/** Display-only alert line on temperature charts (ASHRAE A1 allowable intake limit). The backend has no per-device threshold yet. */
-export const ALERT_TEMP = 32;

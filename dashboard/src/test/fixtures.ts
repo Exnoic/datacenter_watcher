@@ -1,4 +1,4 @@
-import type { Notification, Sensor, Server } from "../components/types";
+import type { AlertSettings, Notification, Sensor, Server } from "../components/types";
 
 export function makeServer(overrides: Partial<Server> = {}): Server {
   return {
@@ -15,12 +15,13 @@ export function makeServer(overrides: Partial<Server> = {}): Server {
     rack: 1,
     position: 0,
     zone: 1,
+    temp_threshold: null,
     ...overrides,
   };
 }
 
 export function makeSensor(overrides: Partial<Sensor> = {}): Sensor {
-  return { sensor_id: "S1", ip: "10.0.1.1", location: "Front top", rack: 1, position: 0, zone: 1, ...overrides };
+  return { sensor_id: "S1", ip: "10.0.1.1", location: "Front top", rack: 1, position: 0, zone: 1, temp_threshold: null, ...overrides };
 }
 
 export function makeNotification(overrides: Partial<Notification> = {}): Notification {
@@ -39,4 +40,11 @@ export function makeNotification(overrides: Partial<Notification> = {}): Notific
 /** Minimal `Response` stand-in for stubbing `fetch`. */
 export function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+}
+
+export function makeSettings(overrides: Partial<AlertSettings> = {}): AlertSettings {
+  return {
+    default_temp_threshold: 32, temperature_enabled: true, airflow_enabled: true, airflow_rise_delta: 3, temp_clear_margin: 1,
+    limits: { temp_threshold: [10, 60], airflow_rise_delta: [0.5, 20], temp_clear_margin: [0, 10] }, ...overrides,
+  };
 }

@@ -1,4 +1,5 @@
 import { apiFetch, errorMessage, getJson } from "../api";
+import type { AlertSettings, AlertSettingsInput } from "../components/types";
 import type {
   AdTemplate, AdTemplateInput, ConfigJobRequest, CredentialInput, Job, ServerHit, StoredCredential,
 } from "./types";
@@ -38,3 +39,10 @@ export const searchServers = (q: string, signal?: AbortSignal) =>
   getJson<{ items: ServerHit[]; has_more: boolean }>(
     `/api/config/servers?q=${encodeURIComponent(q)}&limit=${String(SEARCH_LIMIT)}`,
     signal ? { signal } : undefined);
+
+export type DeviceKind = "servers" | "sensors";
+/** `threshold: null` puts the devices back on the global default. */
+export const setThresholds = (kind: DeviceKind, ids: string[], threshold: number | null) =>
+  send<{ updated: number }>("PUT", `/api/${kind}/temp-threshold`, { ids, threshold });
+export const getSettings = () => getJson<AlertSettings>("/api/settings");
+export const saveSettings = (s: AlertSettingsInput) => send<AlertSettings>("PUT", "/api/settings", s);

@@ -45,3 +45,6 @@ export interface ConfigJobRequest {
 
 /** A server as the picker shows it: just what is needed to choose it. */
 export interface ServerHit { serial_number: string; name: string; ip: string }
+
+/** Servers picked on the config page, kept whole so they stay visible whatever a search shows. */
+export type Selection = ReadonlyMap<string, ServerHit>;

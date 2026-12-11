@@ -1,4 +1,6 @@
 import { useDashboardData } from "../useDashboardData";
+import { ThresholdForm } from "./ThresholdForm";
+import { effectiveThreshold } from "./types";
 import { formatTemp, heatColor } from "../heat";
 import { DetailLayout, NotFound } from "./DetailLayout";
 import { EditForm } from "./EditForm";
@@ -7,7 +9,7 @@ import { TemperatureHistory } from "./TemperatureHistory";
 
 /** Full page for one server: temperature history, live Redfish readings, hardware and edit form. */
 export function ServerPage({ serial }: { serial: string }) {
-  const { servers, temps, error, loaded, refresh } = useDashboardData();
+  const { servers, temps, settings, error, loaded, refresh } = useDashboardData();
   const server = servers.find((s) => s.serial_number === serial);
   if (!server) return <NotFound what="server" id={serial} loaded={loaded} error={error} />;
   const intake = temps.servers.find((r) => r.id === serial)?.value ?? null;
@@ -23,7 +25,8 @@ export function ServerPage({ serial }: { serial: string }) {
             <span className={`health health-${server.health.toLowerCase()}`} title={server.health} />
             <span>{server.health}</span>
           </div>
-          <TemperatureHistory kind="servers" id={serial} label="Intake" />
+          <TemperatureHistory kind="servers" id={serial} label="Intake"
+            threshold={effectiveThreshold(server.temp_threshold, settings)} />
           <div className="card"><LiveReadings serial={serial} /></div>
         </div>
         <aside className="detail-side card" aria-label="Server details">
@@ -41,6 +44,10 @@ export function ServerPage({ serial }: { serial: string }) {
             <EditForm key={`${server.name}|${String(server.rack)}|${String(server.position)}|${String(server.zone)}`}
               url={`/api/servers/${encodeURIComponent(serial)}`} nameField="name" name={server.name}
               placement={server} onSaved={refresh} />
+          </Group>
+          <Group title="Temperature alert">
+            <ThresholdForm key={String(server.temp_threshold)} kind="servers" id={serial}
+              own={server.temp_threshold} settings={settings} onSaved={refresh} />
           </Group>
         </aside>
       </div>

@@ -7,8 +7,17 @@ from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, col, select
 
 from health_check import airflow_key
-from models import Notification, Sensor, Server
+from models import AlertSettings, Notification, Sensor, Server
 from poller import server_health_key
+from thresholds import (
+    MAX_MARGIN,
+    MAX_RISE,
+    MAX_THRESHOLD,
+    MIN_MARGIN,
+    MIN_RISE,
+    MIN_THRESHOLD,
+    invalidate_cache,
+)
 
 Label = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
 
@@ -99,3 +108,47 @@ def update_sensor(session: Session, sensor_id: str, update: SensorUpdate) -> Sen
     session.commit()
     session.refresh(sensor)
     return sensor
+
+
+class ThresholdUpdate(BaseModel):
+    """Sets the temperature limit of every listed device; a null threshold restores the default."""
+    model_config = ConfigDict(extra="forbid")
+    ids: Annotated[list[str], Field(min_length=1, max_length=1000)]
+    threshold: Annotated[float, Field(ge=MIN_THRESHOLD, le=MAX_THRESHOLD, allow_inf_nan=False)] | None
+
+
+def set_temp_threshold(session: Session, table: type[Server] | type[Sensor],
+                       update: ThresholdUpdate) -> list[str]:
+    """All-or-nothing. Returns the unknown ids (and changes nothing) if any."""
+    pk = col(table.serial_number if table is Server else table.sensor_id)  # type: ignore[union-attr]
+    ids = set(update.ids)
+    devices = session.exec(select(table).where(pk.in_(ids))).all()
+    found = {d.serial_number if isinstance(d, Server) else d.sensor_id for d in devices}
+    missing = sorted(ids - found)
+    if missing:
+        return missing
+    for device in devices:
+        device.temp_threshold = update.threshold
+        session.add(device)
+    session.commit()
+    return []
+
+
+class SettingsUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    default_temp_threshold: Annotated[float, Field(ge=MIN_THRESHOLD, le=MAX_THRESHOLD, allow_inf_nan=False)]
+    temperature_enabled: bool
+    airflow_enabled: bool
+    airflow_rise_delta: Annotated[float, Field(ge=MIN_RISE, le=MAX_RISE, allow_inf_nan=False)]
+    temp_clear_margin: Annotated[float, Field(ge=MIN_MARGIN, le=MAX_MARGIN, allow_inf_nan=False)]
+
+
+def save_settings(session: Session, update: SettingsUpdate) -> AlertSettings:
+    row = session.get(AlertSettings, 1) or AlertSettings(id=1)
+    for field, value in update.model_dump().items():
+        setattr(row, field, value)
+    session.add(row)
+    session.commit()
+    session.refresh(row)
+    invalidate_cache()
+    return row
