@@ -14,6 +14,7 @@ from errors import AuthFailed, ConnectionFailed, DeviceError, NotFound, Timeout
 from health_check import health_check_runner
 from poller import PollerRunner
 from redfish_api import get_server_snapshot
+from inventory import PlacementError, SensorUpdate, ServerUpdate, update_sensor, update_server
 from models import Notification
 
 STATUS = {NotFound: 404, AuthFailed: 502, Timeout: 504, ConnectionFailed: 503}
@@ -82,6 +83,23 @@ def server_sensors(session: SessionDep, server_id: str):
 @api.get("/servers/{server_id}")
 def get_server_db(session: SessionDep, server_id: str):
     return get_server_db_data(server_id, session)
+
+@api.patch("/servers/{server_id}")
+def edit_server(session: SessionDep, server_id: str, update: ServerUpdate):
+    try:
+        server = update_server(session, server_id, update)
+    except PlacementError as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
+    if server is None:
+        raise HTTPException(status_code=404, detail="Unknown server")
+    return server
+
+@api.patch("/sensors/{sensor_id}")
+def edit_sensor(session: SessionDep, sensor_id: str, update: SensorUpdate):
+    sensor = update_sensor(session, sensor_id, update)
+    if sensor is None:
+        raise HTTPException(status_code=404, detail="Unknown sensor")
+    return sensor
 
 @api.get("/notifications")
 def active_alerts(session: SessionDep):

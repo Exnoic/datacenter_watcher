@@ -6,10 +6,12 @@ type Props = {
   sensors: Sensor[];
   temps: LatestTemperatures;
   selected?: string;
+  selectedSensor?: string;
   onSelect: (serial: string) => void;
+  onSelectSensor: (sensorId: string) => void;
 };
 
-export function RackView({ servers, sensors, temps, selected, onSelect }: Props) {
+export function RackView({ servers, sensors, temps, selected, selectedSensor, onSelect, onSelectSensor }: Props) {
   const valueOf = (list: LatestTemperatures["servers"], id: string) =>
     list.find((r) => r.id === id)?.value ?? null;
 
@@ -29,12 +31,17 @@ export function RackView({ servers, sensors, temps, selected, onSelect }: Props)
               return (
                 <div className="zone" key={zone}>
                   {sensor && (
-                    <div className="zone-head">
+                    <button
+                      type="button"
+                      className={`zone-head${selectedSensor === sensor.sensor_id ? " selected" : ""}`}
+                      aria-pressed={selectedSensor === sensor.sensor_id}
+                      onClick={() => onSelectSensor(sensor.sensor_id)}
+                    >
                       <span>{sensor.location || `Zone ${zone}`}</span>
                       <span className="zone-temp" style={{ color: heatColor(zoneTemp) }}>
                         {formatTemp(zoneTemp)}
                       </span>
-                    </div>
+                    </button>
                   )}
                   {inRack.filter((s) => s.zone === zone).map((s) => {
                     const temp = valueOf(temps.servers, s.serial_number);

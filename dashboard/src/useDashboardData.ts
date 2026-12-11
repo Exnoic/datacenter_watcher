@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import type { LatestTemperatures, Sensor, Server } from "./components/types";
 
 const POLL_MS = 5000;
@@ -15,6 +15,9 @@ export function useDashboardData() {
   const [sensors, setSensors] = useState<Sensor[]>([]);
   const [temps, setTemps] = useState<LatestTemperatures>({ servers: [], sensors: [] });
   const [error, setError] = useState<string | null>(null);
+
+  const [tick, setTick] = useState(0);
+  const refresh = useCallback(() => setTick((n) => n + 1), []);
 
   useEffect(() => {
     let cancelled = false;
@@ -40,7 +43,7 @@ export function useDashboardData() {
       cancelled = true;
       clearInterval(id);
     };
-  }, []);
+  }, [tick]);
 
-  return { servers, sensors, temps, error };
+  return { servers, sensors, temps, error, refresh };
 }
