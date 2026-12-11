@@ -75,3 +75,13 @@ it("reports an unreachable API instead of the login form", async () => {
   render(<App />);
   expect(await screen.findByText("Cannot reach the API: boom")).toBeInTheDocument();
 });
+
+it("shows the lockout message when login is rate limited", async () => {
+  vi.stubGlobal("fetch", vi.fn((url: string) =>
+    Promise.resolve(url === "/api/auth/login" ? jsonResponse({ detail: "Too many attempts, try again in 60s" }, 429) : jsonResponse({}, 401))));
+  render(<App />);
+  await userEvent.type(await screen.findByLabelText("Username"), "admin");
+  await userEvent.type(screen.getByLabelText("Password"), "x");
+  await userEvent.click(screen.getByRole("button", { name: "Sign in" }));
+  expect(await screen.findByText("Too many attempts, try again in 60s")).toBeInTheDocument();
+});
