@@ -46,7 +46,8 @@ Steps: `connect`, `access_groups` (if groups given), `network` + `verify` (if ne
   "read-only" logins.
 * Login attempts are limited per process: 5 failures/min per (username, IP), 20/min per username, 30/min per IP,
   4 concurrent password hashes. Run uvicorn with `--proxy-headers --forwarded-allow-ips=<proxy>` behind a proxy
-  or every client looks like the proxy.
+  or every client looks like the proxy. The proxy must also pass the original `Host` header
+  (nginx: `proxy_set_header Host $host;`), because the Origin check compares it with the browser's `Origin`; otherwise every browser write gets 403.
 * The cookie is `Secure` unless `COOKIE_SECURE=0` (plain-http local development only); behind a TLS proxy keep it on.
 * CSRF: SameSite=Strict, plus mutating requests carrying an `Origin` header for another host get 403.
 * `/docs`, `/redoc` and `/openapi.json` are off; the schema is at `/api/openapi.json` for logged-in users.
