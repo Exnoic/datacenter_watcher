@@ -1,4 +1,4 @@
-import { errorMessage, getJson, toMessage } from "./api";
+import { apiFetch, errorMessage, getJson, onUnauthorized, toMessage } from "./api";
 import { jsonResponse } from "./test/fixtures";
 
 describe("getJson", () => {
@@ -32,5 +32,29 @@ describe("toMessage", () => {
   it("handles Error and non-Error values", () => {
     expect(toMessage(new Error("x"))).toBe("x");
     expect(toMessage("plain")).toBe("plain");
+  });
+});
+
+describe("apiFetch / onUnauthorized", () => {
+  it("notifies listeners on 401 only, and stops after unsubscribe", async () => {
+    const listener = vi.fn();
+    const off = onUnauthorized(listener);
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(jsonResponse({}, 200)).mockResolvedValue(jsonResponse({}, 401)));
+    await apiFetch("/api/x");
+    expect(listener).not.toHaveBeenCalled();
+    await apiFetch("/api/x");
+    expect(listener).toHaveBeenCalledTimes(1);
+    off();
+    await apiFetch("/api/x");
+    expect(listener).toHaveBeenCalledTimes(1);
+  });
+
+  it("getJson also reports 401 and still throws", async () => {
+    const listener = vi.fn();
+    const off = onUnauthorized(listener);
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(jsonResponse({ detail: "no session" }, 401)));
+    await expect(getJson("/api/x")).rejects.toThrow("no session");
+    expect(listener).toHaveBeenCalledTimes(1);
+    off();
   });
 });

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { errorMessage, toMessage } from "../api";
+import { apiFetch, errorMessage, toMessage } from "../api";
 
 interface Placement { rack: number; position: number; zone: number }
 
@@ -23,7 +23,7 @@ export function EditForm({ url, nameField, name: initialName, placement: initial
     setSaving(true);
     setError(undefined);
     try {
-      const res = await fetch(url, {
+      const res = await apiFetch(url, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({

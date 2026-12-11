@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { errorMessage, toMessage } from "../api";
+import { apiFetch, errorMessage, toMessage } from "../api";
 import type { Notification } from "./types";
 
 const KIND_LABELS: Record<string, string> = {
@@ -21,7 +21,7 @@ export function Notifications({ notifications, onResolved }: {
 
   async function handleResolve(notifyKey: string) {
     try {
-      const res = await fetch(`/api/notification/${encodeURIComponent(notifyKey)}/resolve`, {
+      const res = await apiFetch(`/api/notification/${encodeURIComponent(notifyKey)}/resolve`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
       });

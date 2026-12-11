@@ -5,7 +5,7 @@
  * endpoint's shape (mirrors the backend models in ./components/types.ts).
  */
 export async function getJson<T>(url: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(url, init);
+  const res = await apiFetch(url, init);
   if (!res.ok) throw new Error(await errorMessage(res, url));
   return (await res.json()) as T;
 }
@@ -31,4 +31,20 @@ export async function errorMessage(res: Response, label?: string): Promise<strin
 /** `catch` clauses give `unknown`; turn it into a displayable message. */
 export function toMessage(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
+}
+
+type Listener = () => void;
+const unauthorizedListeners = new Set<Listener>();
+
+/** Called when any API request is answered 401 (session expired or never started). Returns an unsubscribe function. */
+export function onUnauthorized(listener: Listener): () => void {
+  unauthorizedListeners.add(listener);
+  return () => { unauthorizedListeners.delete(listener); };
+}
+
+/** `fetch` for /api calls: a 401 sends the user back to the login screen. All API calls go through here. */
+export async function apiFetch(url: string, init?: RequestInit): Promise<Response> {
+  const res = await fetch(url, init);
+  if (res.status === 401) unauthorizedListeners.forEach((l) => { l(); });
+  return res;
 }

@@ -188,3 +188,17 @@ section {
 .edit-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
 button.zone-head { width: 100%; font: inherit; background: none; border: 0; cursor: pointer; text-align: left; }
 button.zone-head.selected { outline: 2px solid currentColor; }
+
+.nav { display: flex; gap: 8px; margin-bottom: 16px; }
+.nav button[aria-current="page"] { border-color: var(--text); font-weight: 600; }
+.config-page fieldset { border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }
+.config-page select { font: inherit; padding: 4px 6px; }
+.server-pick { max-height: 220px; overflow: auto; list-style: none; padding: 0; margin: 8px 0 0; }
+.panel-block { margin-top: 24px; }
+.jobs, .steps { list-style: none; padding: 0; }
+.job { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 8px 12px; margin-bottom: 8px; }
+.job-failed { border-color: #d93025; }
+.job-succeeded { border-color: #1e8e3e; }
+.steps { font-size: 13px; color: var(--muted); margin: 4px 0 0; }
+.nav-user { margin-left: auto; align-self: center; }
+.login { max-width: 320px; }
