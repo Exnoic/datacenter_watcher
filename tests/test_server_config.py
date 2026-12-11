@@ -12,11 +12,18 @@ import main
 import redfish_api
 import redfish_config
 import secrets_store
-from redfish_config import (
-    BmcConfig, ConfigError, Network, host_of, secure_url, validate_network, verify_network, with_port,
-)
 from models import ConfigJob, Credential, Server
 from passwordgen import SYMBOLS, generate_password
+from redfish_config import (
+    BmcConfig,
+    ConfigError,
+    Network,
+    host_of,
+    secure_url,
+    validate_network,
+    verify_network,
+    with_port,
+)
 from tests.fake_bmc import FakeBmc, serve
 
 

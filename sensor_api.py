@@ -10,6 +10,7 @@ from errors import (
     with_retries,
 )
 
+
 def _get_once(ip: str, path:str):
     try:
         resp = httpx.get(f"http://{ip}{path}", timeout=5)

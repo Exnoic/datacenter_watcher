@@ -1,6 +1,5 @@
 from faults import classify
 from models import Server
-from thresholds import AlertRules
 from poller import (
     CONFIRM_POLLS,
     FAST_INTERVAL,
@@ -8,6 +7,7 @@ from poller import (
     Observation,
     Poller,
 )
+from thresholds import AlertRules
 
 
 def server(serial="S1", rack=1):

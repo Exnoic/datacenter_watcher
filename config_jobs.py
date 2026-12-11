@@ -20,9 +20,9 @@ from sqlmodel import Session, col, select
 
 import db
 import secrets_store
-from redfish_config import BmcConfig, ChangeDropped, Network, verify_network, with_port
 from errors import DeviceError
 from models import ConfigJob, Credential, Server
+from redfish_config import BmcConfig, ChangeDropped, Network, verify_network, with_port
 
 log = logging.getLogger(__name__)
 

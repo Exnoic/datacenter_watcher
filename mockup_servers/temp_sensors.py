@@ -32,7 +32,7 @@ import socket
 import threading
 import time
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
@@ -146,7 +146,7 @@ def error_catalog(error_rate=None):
 
 
 def iso(ts):
-    return datetime.fromtimestamp(ts, timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")[:-4] + "Z"
+    return datetime.fromtimestamp(ts, UTC).strftime("%Y-%m-%dT%H:%M:%S.%fZ")[:-4] + "Z"
 
 
 def convert(c, unit):
@@ -178,7 +178,7 @@ class Probe:
         self.timeout_seconds = timeout_seconds
         self.error_rate = round(min(1.0, base_error_rate * self.p["error_mult"]), 4)
         self.serial = "%s-%06d" % (model.split()[1], prng.randint(0, 999999))
-        self.mac = "02:%02x:%02x:%02x:%02x:%02x" % tuple(prng.randint(0, 255) for _ in range(5))
+        self.mac = "02:{:02x}:{:02x}:{:02x}:{:02x}:{:02x}".format(*tuple(prng.randint(0, 255) for _ in range(5)))
         self.firmware = "%d.%d.%d" % (prng.randint(1, 4), prng.randint(0, 9), prng.randint(0, 30))
         self.uuid = str(uuid.UUID(int=prng.getrandbits(128)))
         self.thresholds = dict(DEFAULT_THRESHOLDS[personality])
@@ -299,14 +299,13 @@ class Probe:
         if rec["state"] == "offline":
             alarms.append({"code": "PROBE_OFFLINE", "message": "No response from probe element"})
         if rec["level"] in ("warning", "alarm"):
-            alarms.append({"code": "TEMP_%s" % rec["level"].upper(),
-                           "message": "Temperature %.2f C outside %s range"
-                                      % (rec["celsius"], rec["level"])})
+            alarms.append({"code": "TEMP_{}".format(rec["level"].upper()),
+                           "message": "Temperature {:.2f} C outside {} range".format(rec["celsius"], rec["level"])})
         if self.stuck_for > 0:
             # A real device wouldn't know; expose it only via the mockup endpoint.
             pass
         if self.battery is not None and self.battery < 20:
-            alarms.append({"code": "BATTERY_LOW", "message": "Battery at %.0f%%" % self.battery})
+            alarms.append({"code": "BATTERY_LOW", "message": f"Battery at {self.battery:.0f}%"})
         if self.personality == "drifting" and self.seq > 300:
             alarms.append({"code": "CALIBRATION_DUE", "message": "Probe calibration overdue"})
         health = "critical" if any(a["code"] in ("PROBE_OFFLINE", "TEMP_ALARM") for a in alarms) \
@@ -332,8 +331,8 @@ class Probe:
             "stuck_samples_left": self.stuck_for,
             "offline_samples_left": self.offline_for,
             "stats": self.stats,
-            "hint": "POST /api/v1/mockup {\"error_rate\": 0.5}; header 'X-Mockup-Error: <kind>' "
-                    "forces an error (kinds: %s, none)" % ", ".join(k for k, _ in ERROR_KINDS),
+            "hint": "POST /api/v1/mockup {{\"error_rate\": 0.5}}; header 'X-Mockup-Error: <kind>' "
+                    "forces an error (kinds: {}, none)".format(", ".join(k for k, _ in ERROR_KINDS)),
         }
 
 
@@ -344,11 +343,11 @@ def api_error(status, code, message, request_id):
 
 def make_handler(probe):
     class Handler(BaseHTTPRequestHandler):
-        server_version = "ThermoProbeHTTP/%s" % probe.firmware
+        server_version = f"ThermoProbeHTTP/{probe.firmware}"
         protocol_version = "HTTP/1.1"
 
         def log_message(self, fmt, *args):
-            probe.log("%s - %s" % (self.address_string(), fmt % args))
+            probe.log(f"{self.address_string()} - {fmt % args}")
 
         def send_json(self, status, body, headers=None):
             data = json.dumps(body, indent=2).encode()
@@ -389,7 +388,7 @@ def make_handler(probe):
             with probe.lock:
                 probe.stats["errors_injected"] += 1
                 probe.stats["by_kind"][kind] = probe.stats["by_kind"].get(kind, 0) + 1
-            probe.log("injecting error '%s' on %s %s" % (kind, self.command, path))
+            probe.log(f"injecting error '{kind}' on {self.command} {path}")
 
             if kind == "server_error":
                 self.fail(500, "INTERNAL_ERROR", "Unexpected firmware fault")
@@ -425,7 +424,7 @@ def make_handler(probe):
             elif kind == "stale":
                 return "stale"
             else:
-                self.fail(400, "BAD_MOCKUP_ERROR", "Unknown X-Mockup-Error kind '%s'" % kind)
+                self.fail(400, "BAD_MOCKUP_ERROR", f"Unknown X-Mockup-Error kind '{kind}'")
             return "done"
 
         def count(self):
@@ -477,7 +476,7 @@ def make_handler(probe):
                 if path == "/api/v1/mockup/errors":
                     return self.ok(dict(error_catalog(probe.error_rate), sensor_id=probe.id,
                                         port=probe.port, error_rate=probe.error_rate))
-            self.fail(404, "NOT_FOUND", "No such endpoint: %s" % path)
+            self.fail(404, "NOT_FOUND", f"No such endpoint: {path}")
 
         def read_json(self):
             n = int(self.headers.get("Content-Length") or 0)
@@ -495,13 +494,13 @@ def make_handler(probe):
             if self.inject(path) == "done":
                 return
             if path != "/api/v1/thresholds":
-                return self.fail(405, "METHOD_NOT_ALLOWED", "PUT not allowed on %s" % path)
+                return self.fail(405, "METHOD_NOT_ALLOWED", f"PUT not allowed on {path}")
             new = dict(probe.thresholds)
             for k, v in body.items():
                 if k not in new:
-                    return self.fail(400, "BAD_FIELD", "Unknown threshold '%s'" % k)
+                    return self.fail(400, "BAD_FIELD", f"Unknown threshold '{k}'")
                 if not isinstance(v, (int, float)):
-                    return self.fail(400, "BAD_VALUE", "'%s' must be a number" % k)
+                    return self.fail(400, "BAD_VALUE", f"'{k}' must be a number")
                 new[k] = v
             if not (new["low_alarm"] <= new["low_warn"] < new["high_warn"] <= new["high_alarm"]):
                 return self.fail(422, "BAD_ORDER",
@@ -520,7 +519,7 @@ def make_handler(probe):
                 if "error_rate" in body:
                     probe.error_rate = max(0.0, min(1.0, float(body["error_rate"])))
                 return self.ok(probe.mockup_info())
-            self.fail(405, "METHOD_NOT_ALLOWED", "POST not allowed on %s" % path)
+            self.fail(405, "METHOD_NOT_ALLOWED", f"POST not allowed on {path}")
 
     return Handler
 

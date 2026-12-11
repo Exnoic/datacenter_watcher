@@ -38,7 +38,7 @@ def paths(mock):
     c = mock.config
     mid = mock.manager_id
     return {
-        "eth": "/redfish/v1/Managers/%s/EthernetInterfaces/%s" % (mid, c.eth_id),
+        "eth": f"/redfish/v1/Managers/{mid}/EthernetInterfaces/{c.eth_id}",
         "accounts": c.acct_base.replace("/Managers/1", "/Managers/" + mid),
     }
 

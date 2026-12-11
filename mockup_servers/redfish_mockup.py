@@ -28,7 +28,7 @@ import socket
 import threading
 import time
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse
 
@@ -184,7 +184,7 @@ def error_catalog(error_rate=None):
 
 
 def now_iso():
-    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 # ---------------------------------------------------------------------------
@@ -412,7 +412,7 @@ class MockServer:
 
         # Voltages
         for sid, nominal in (("Volt12V", 12.0), ("Volt5V", 5.0), ("Volt3V3", 3.3)):
-            add(sid=sid, name="System Board %sV" % ("%g" % nominal), kind="voltage",
+            add(sid=sid, name="System Board {}V".format(f"{nominal:g}"), kind="voltage",
                 context="VoltageRegulator", units="V", base=nominal * prng.uniform(0.99, 1.01),
                 off_base=0 if nominal != 3.3 else 3.3, noise=nominal * 0.004 * nm,
                 thresholds={"UpperCaution": nominal * 1.05, "UpperCritical": nominal * 1.1,
@@ -501,7 +501,7 @@ class MockServer:
             "SessionService": {"@odata.id": "/redfish/v1/SessionService"},
             **({"AccountService": {"@odata.id": "/redfish/v1/AccountService"}} if self.config else {}),
             "Links": {"Sessions": {"@odata.id": "/redfish/v1/SessionService/Sessions"}},
-            **({"Oem": {self.profile["oem"]: {"@odata.type": "#%s.v1_0_0.%sServiceExt" % (
+            **({"Oem": {self.profile["oem"]: {"@odata.type": "#{}.v1_0_0.{}ServiceExt".format(
                 self.profile["oem"], self.profile["oem"])}}} if self.profile else {}),
         }
 
@@ -549,7 +549,7 @@ class MockServer:
             "@odata.id": "/redfish/v1/Chassis/1",
             "@odata.type": "#Chassis.v1_23_0.Chassis",
             "Id": self.chassis_id,
-            "Name": "%s Chassis" % self.name,
+            "Name": f"{self.name} Chassis",
             "ChassisType": "RackMount",
             "Manufacturer": self.manufacturer,
             "Model": self.model,
@@ -617,11 +617,11 @@ class MockServer:
 
     def fan_resource(self, s):
         return {
-            "@odata.id": "/redfish/v1/Chassis/1/ThermalSubsystem/Fans/%s" % s.id,
+            "@odata.id": f"/redfish/v1/Chassis/1/ThermalSubsystem/Fans/{s.id}",
             "@odata.type": "#Fan.v1_4_0.Fan", "Id": s.id, "Name": s.name,
             "PhysicalContext": "Chassis",
             "SpeedPercent": {"Reading": self.fan_pct(s), "SpeedRPM": s.value,
-                             "DataSourceUri": "/redfish/v1/Chassis/1/Sensors/%s" % s.id},
+                             "DataSourceUri": f"/redfish/v1/Chassis/1/Sensors/{s.id}"},
             "Status": s.status(),
         }
 
@@ -632,7 +632,7 @@ class MockServer:
             "Id": "ThermalMetrics", "Name": "Thermal Metrics",
             "TemperatureReadingsCelsius": [
                 {"DeviceName": s.name, "Reading": s.value,
-                 "DataSourceUri": "/redfish/v1/Chassis/1/Sensors/%s" % s.id}
+                 "DataSourceUri": f"/redfish/v1/Chassis/1/Sensors/{s.id}"}
                 for s in self.of_kind("temp")],
         }
 
@@ -767,7 +767,7 @@ class MockServer:
 
     def sensor_resource(self, s):
         res = {
-            "@odata.id": "/redfish/v1/Chassis/1/Sensors/%s" % s.id,
+            "@odata.id": f"/redfish/v1/Chassis/1/Sensors/{s.id}",
             "@odata.type": "#Sensor.v1_7_0.Sensor",
             "Id": s.id,
             "Name": s.name,
@@ -787,7 +787,7 @@ class MockServer:
             "@odata.id": "/redfish/v1/Managers/1",
             "@odata.type": "#Manager.v1_17_0.Manager",
             "Id": self.manager_id,
-            "Name": "%s BMC" % self.name,
+            "Name": f"{self.name} BMC",
             "ManagerType": "BMC",
             "Model": self.bmc_model,
             "FirmwareVersion": self.bmc_firmware,
@@ -819,9 +819,9 @@ class MockServer:
             "scenario_heat_c": round(self.extra_heat(), 2),
             "uptime_seconds": int(time.time() - self.boot_time),
             "stats": self.stats,
-            "hint": "POST /mockup/config {\"error_rate\": 0.5} to change error rate; "
+            "hint": "POST /mockup/config {{\"error_rate\": 0.5}} to change error rate; "
                     "send header 'X-Mockup-Error: <kind>' to force an error "
-                    "(kinds: %s)" % ", ".join(k for k, _ in ERROR_KINDS),
+                    "(kinds: {})".format(", ".join(k for k, _ in ERROR_KINDS)),
         }
 
 
@@ -849,7 +849,7 @@ def make_handler(mock):
         protocol_version = "HTTP/1.1"
 
         def log_message(self, fmt, *args):
-            mock.log("%s - %s" % (self.address_string(), fmt % args))
+            mock.log(f"{self.address_string()} - {fmt % args}")
 
         # -- helpers --------------------------------------------------------
 
@@ -946,7 +946,7 @@ def make_handler(mock):
             with mock.lock:
                 mock.stats["errors_injected"] += 1
                 mock.stats["by_kind"][kind] = mock.stats["by_kind"].get(kind, 0) + 1
-            mock.log("injecting error '%s' on %s %s" % (kind, self.command, path))
+            mock.log(f"injecting error '{kind}' on {self.command} {path}")
 
             if kind == "http_500":
                 self.send_json(500, redfish_error(500, "An internal error occurred.",
@@ -959,7 +959,7 @@ def make_handler(mock):
                 self.send_json(504, redfish_error(504, "Upstream sensor bus timed out.",
                                                   "Base.1.16.OperationTimeout"))
             elif kind == "http_404":
-                self.send_json(404, redfish_error(404, "The resource %s was not found." % path,
+                self.send_json(404, redfish_error(404, f"The resource {path} was not found.",
                                                   "Base.1.16.ResourceNotFound"))
             elif kind == "slow":
                 time.sleep(mock.rng.uniform(2, 6))
@@ -986,7 +986,7 @@ def make_handler(mock):
                 self.end_headers()
                 self.wfile.write(data)
             else:
-                self.send_json(400, redfish_error(400, "Unknown X-Mockup-Error kind '%s'." % kind))
+                self.send_json(400, redfish_error(400, f"Unknown X-Mockup-Error kind '{kind}'."))
             return True
 
         # -- routing --------------------------------------------------------
@@ -1008,7 +1008,7 @@ def make_handler(mock):
                 "/redfish/v1/Chassis/1/Power": m.power,
                 "/redfish/v1/Chassis/1/Sensors": lambda: m.collection(
                     "/redfish/v1/Chassis/1/Sensors", "#SensorCollection.SensorCollection",
-                    "Sensors", ["/redfish/v1/Chassis/1/Sensors/%s" % s.id for s in m.sensors]),
+                    "Sensors", [f"/redfish/v1/Chassis/1/Sensors/{s.id}" for s in m.sensors]),
                 "/redfish/v1/Managers": lambda: m.collection(
                     "/redfish/v1/Managers", "#ManagerCollection.ManagerCollection",
                     "Manager Collection", ["/redfish/v1/Managers/1"]),
@@ -1022,7 +1022,7 @@ def make_handler(mock):
                 "/redfish/v1/SessionService/Sessions": lambda: m.collection(
                     "/redfish/v1/SessionService/Sessions", "#SessionCollection.SessionCollection",
                     "Session Collection",
-                    ["/redfish/v1/SessionService/Sessions/%s" % sid for sid in m.sessions]),
+                    [f"/redfish/v1/SessionService/Sessions/{sid}" for sid in m.sessions]),
             }
             if not m.legacy:
                 routes.pop("/redfish/v1/Chassis/1/Thermal")
@@ -1034,7 +1034,7 @@ def make_handler(mock):
                     c + "ThermalSubsystem/ThermalMetrics": m.thermal_metrics,
                     c + "ThermalSubsystem/Fans": lambda: m.collection(
                         c + "ThermalSubsystem/Fans", "#FanCollection.FanCollection", "Fans",
-                        [c + "ThermalSubsystem/Fans/%s" % f.id for f in m.of_kind("fan")]),
+                        [c + f"ThermalSubsystem/Fans/{f.id}" for f in m.of_kind("fan")]),
                     c + "PowerSubsystem": m.power_subsystem,
                     c + "PowerSubsystem/PowerSupplies": lambda: m.collection(
                         c + "PowerSubsystem/PowerSupplies",
@@ -1053,7 +1053,7 @@ def make_handler(mock):
             sm = re.fullmatch(r"/redfish/v1/Chassis/1/Sensors/([^/]+)", path)
             if sm and m.sensor(sm.group(1)):
                 return 200, m.sensor_resource(m.sensor(sm.group(1)))
-            return 404, redfish_error(404, "The resource %s was not found." % path,
+            return 404, redfish_error(404, f"The resource {path} was not found.",
                                       "Base.1.16.ResourceNotFound")
 
         def do_GET(self):
@@ -1105,7 +1105,7 @@ def make_handler(mock):
                 sid, token = uuid.uuid4().hex[:12], uuid.uuid4().hex
                 mock.sessions[sid] = token
                 mock.session_users[token] = user
-                loc = "/redfish/v1/SessionService/Sessions/%s" % sid
+                loc = f"/redfish/v1/SessionService/Sessions/{sid}"
                 return self.send_json(201, {
                     "@odata.id": loc, "@odata.type": "#Session.v1_6_0.Session",
                     "Id": sid, "Name": "User Session", "UserName": user},
@@ -1126,15 +1126,15 @@ def make_handler(mock):
                     mock.power_state = "On"
                 else:
                     return self.send_json(400, redfish_error(
-                        400, "ResetType '%s' is not supported." % rt,
+                        400, f"ResetType '{rt}' is not supported.",
                         "Base.1.16.ActionParameterValueNotInList", "Warning"))
-                mock.log("ResetType=%s -> PowerState=%s" % (rt, mock.power_state))
+                mock.log(f"ResetType={rt} -> PowerState={mock.power_state}")
                 self.send_response(204)
                 self.send_header("Content-Length", "0")
                 self.end_headers()
                 return
 
-            self.send_json(405, redfish_error(405, "POST not allowed on %s." % path,
+            self.send_json(405, redfish_error(405, f"POST not allowed on {path}.",
                                               "Base.1.16.ActionNotSupported", "Warning"))
 
         def do_PATCH(self):
@@ -1152,7 +1152,7 @@ def make_handler(mock):
                                                          "Base.1.16.NoValidSession"))
             if self.config_request("PATCH", path, body):
                 return
-            self.send_json(405, redfish_error(405, "PATCH not allowed on %s." % path,
+            self.send_json(405, redfish_error(405, f"PATCH not allowed on {path}.",
                                               "Base.1.16.ActionNotSupported", "Warning"),
                            {"Allow": "GET"})
 
@@ -1173,7 +1173,7 @@ def make_handler(mock):
                                                          "Base.1.16.NoValidSession"))
             if self.config_request("DELETE", path):
                 return
-            self.send_json(404, redfish_error(404, "The resource %s was not found." % path,
+            self.send_json(404, redfish_error(404, f"The resource {path} was not found.",
                                               "Base.1.16.ResourceNotFound"))
 
     return Handler

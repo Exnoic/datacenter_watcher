@@ -15,11 +15,11 @@ from sqlmodel import col, select
 import auth
 import config_jobs
 import secrets_store
-from redfish_config import Network, host_of, validate_network
 from config_jobs import Login
 from db import SessionDep
 from models import AdTemplate, ConfigJob, Credential, Sensor, Server
 from passwordgen import DEFAULT_LENGTH, MAX_LENGTH, MIN_LENGTH, generate_password
+from redfish_config import Network, host_of, validate_network
 
 router = APIRouter(prefix="/api", tags=["server-config"], dependencies=[Depends(auth.same_origin), Depends(auth.current_user)])
 

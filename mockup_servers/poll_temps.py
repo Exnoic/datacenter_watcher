@@ -9,7 +9,6 @@ temperature sensors, and print summary tables.
 
 import argparse
 import json
-import socket
 import time
 import urllib.error
 import urllib.request
@@ -30,13 +29,13 @@ def fetch_json(url, timeout):
             code = " " + json.loads(e.read())["error"]["code"]
         except Exception:
             pass
-        return None, "HTTP %d%s%s" % (e.code, code, " (retry %ss)" % retry if retry else "")
-    except (socket.timeout, TimeoutError):
+        return None, "HTTP %d%s%s" % (e.code, code, f" (retry {retry}s)" if retry else "")
+    except TimeoutError:
         return None, "timeout"
     except urllib.error.URLError as e:
-        return None, "conn error: %s" % e.reason
+        return None, f"conn error: {e.reason}"
     except (ConnectionError, http_client_errors()) as e:
-        return None, "dropped: %s" % type(e).__name__
+        return None, f"dropped: {type(e).__name__}"
     except ValueError:
         return None, "malformed JSON"
 
@@ -60,7 +59,7 @@ def summarize(thermal):
         if t is None:
             return "-"
         v = t.get("ReadingCelsius")
-        return "n/a" if v is None else "%.1f" % v
+        return "n/a" if v is None else f"{v:.1f}"
 
     cpu = [t for t in temps if t.get("PhysicalContext") == "CPU"]
     cpu_max = max((t["ReadingCelsius"] for t in cpu if t["ReadingCelsius"] is not None),
@@ -72,14 +71,14 @@ def summarize(thermal):
         if st["Health"] == "OK":
             continue
         if st["State"] != "Enabled":
-            bad.append("%s OFFLINE" % t["Name"])
+            bad.append("{} OFFLINE".format(t["Name"]))
         else:
             v = t.get("ReadingCelsius", t.get("Reading"))
-            bad.append("%s=%s %s" % (t["Name"], v, st["Health"].upper()))
+            bad.append("{}={} {}".format(t["Name"], v, st["Health"].upper()))
     return {
         "inlet": fmt(pick("Inlet")),
         "exhaust": fmt(pick("Exhaust")),
-        "cpu_max": "-" if cpu_max is None else "%.1f" % cpu_max,
+        "cpu_max": "-" if cpu_max is None else f"{cpu_max:.1f}",
         "fan_min": "-" if not fan_vals else str(min(fan_vals)),
         "health": thermal.get("Status", {}).get("HealthRollup", "?"),
         "alerts": ", ".join(bad),
@@ -114,7 +113,7 @@ def poll_sensors(args):
         sid = st.get("sensor_id", "?")
         if err:
             print("%-6d %-12s %8s %7s %-8s %-9s %s" % (port, sid, "", "", "ERROR", health,
-                                                       err + ("  [%s]" % alarms if alarms else "")))
+                                                       err + (f"  [{alarms}]" if alarms else "")))
             continue
         d = reading["data"]
         print("%-6d %-12s %8.2f %7s %-8s %-9s %s %s" % (

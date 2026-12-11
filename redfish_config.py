@@ -21,7 +21,7 @@ from typing import Any
 
 from redfish.rest.v1 import RetriesExhaustedError, ServerDownOrUnreachableError
 
-from errors import AuthFailed, BadResponse, DeviceError, NotFound, Timeout, raise_for_status
+from errors import AuthFailed, BadResponse, DeviceError, NotFound, raise_for_status
 from redfish_api import BMC_CA_FILE, BMC_SCHEME, ROOT, _client, detect_vendor
 
 log = logging.getLogger(__name__)

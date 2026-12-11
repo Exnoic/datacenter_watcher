@@ -26,8 +26,8 @@ from db import engine, get_servers_db
 from errors import DeviceError
 from faults import Faults, classify, is_rack_wide
 from models import Server, Temperature
-from thresholds import AlertRules, current_rules
 from redfish_api import get_server_snapshot
+from thresholds import AlertRules, current_rules
 
 log = logging.getLogger(__name__)
 

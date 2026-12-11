@@ -1,8 +1,8 @@
-from alembic import context
+from sqlmodel import SQLModel
 
 import models  # noqa: F401  (register tables)
+from alembic import context
 from db import DATABASE_URL, engine
-from sqlmodel import SQLModel
 
 target_metadata = SQLModel.metadata
 

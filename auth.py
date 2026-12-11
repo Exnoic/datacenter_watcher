@@ -26,7 +26,6 @@ import threading
 import time
 from datetime import UTC, datetime, timedelta
 from typing import Annotated
-
 from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Cookie, Depends, HTTPException, Request, Response
