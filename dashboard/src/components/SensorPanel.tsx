@@ -11,7 +11,7 @@ export function SensorPanel({ sensor, onClose, onSaved }: { sensor: Sensor; onCl
         </div>
         <button type="button" onClick={onClose} aria-label="Close panel">✕</button>
       </header>
-      <EditForm url={`/api/sensors/${sensor.sensor_id}`} nameField="location" initial={sensor} onSaved={onSaved} />
+      <EditForm url={`/api/sensors/${sensor.sensor_id}`} nameField="location" name={sensor.location} placement={sensor} onSaved={onSaved} />
     </aside>
   );
 }

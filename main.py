@@ -12,9 +12,9 @@ from notifications import is_auto_managed, resolve_notification
 from db import SessionDep, create_db_and_tables, get_sensors_db, get_server_db_data, get_servers_db
 from errors import AuthFailed, ConnectionFailed, DeviceError, NotFound, Timeout
 from health_check import health_check_runner
+from inventory import PlacementError, SensorUpdate, ServerUpdate, update_sensor, update_server
 from poller import PollerRunner
 from redfish_api import get_server_snapshot
-from inventory import PlacementError, SensorUpdate, ServerUpdate, update_sensor, update_server
 from models import Notification
 
 STATUS = {NotFound: 404, AuthFailed: 502, Timeout: 504, ConnectionFailed: 503}

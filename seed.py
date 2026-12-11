@@ -64,8 +64,8 @@ def seed_sensors(session: Session):
         sensor = session.get(Sensor, fields["sensor_id"])
         if sensor is None:
             sensor = Sensor(**fields)
-        else:
-            sensor.sqlmodel_update(fields)
+        else:  # name and placement are user-editable: only the device address is refreshed
+            sensor.ip = fields["ip"]
 
         session.add(sensor)
         print(f"✓ {ip}: {fields['sensor_id']}, rack {rack}, position {fields['position']}")
@@ -82,12 +82,12 @@ def main():
             serial = data["SerialNumber"]
             memory_gib = (data.get("MemorySummary") or {}).get("TotalSystemMemoryGiB")
 
-            server = session.get(Server, serial) or Server(serial_number=serial)
-            server.name = data.get("Name", "")
+            server = session.get(Server, serial)
+            if server is None:  # name and placement are user-editable: only set them on first sight
+                server = Server(serial_number=serial, name=data.get("Name", ""),
+                                rack=rack, position=position)
             server.ip = ip
             server.model = data.get("Model", "")
-            server.rack = rack
-            server.position = position
             server.health = (data.get("Status") or {}).get("HealthRollup", "Unknown")
             server.bios_version = data.get("BiosVersion", "")
             server.manufacturer = data.get("Manufacturer", "")
@@ -96,7 +96,7 @@ def main():
             server.memory = f"{memory_gib} GiB" if memory_gib else ""
 
             session.add(server)
-            print(f"✓ {ip}: {server.name} ({serial}), rack {rack} pos {position}")
+            print(f"✓ {ip}: {server.name} ({serial}), rack {server.rack} pos {server.position}")
         seed_sensors(session)
         session.commit()
 

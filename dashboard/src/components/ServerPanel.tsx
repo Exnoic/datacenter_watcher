@@ -58,7 +58,8 @@ export function ServerPanel({ server, onClose, onSaved }: { server: Server; onCl
       <EditForm
         url={`/api/servers/${serial}`}
         nameField="name"
-        initial={server}
+        name={server.name}
+        placement={server}
         onSaved={onSaved}
       />
 

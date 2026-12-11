@@ -1,15 +1,16 @@
 import { useState } from "react";
 
-type Editable = { rack: number; position: number; zone: number } & Record<string, unknown>;
+type Placement = { rack: number; position: number; zone: number };
 
 /** Edits a server's name or a sensor's label plus its rack placement via PATCH. */
-export function EditForm({ url, nameField, initial, onSaved }: {
+export function EditForm({ url, nameField, name: initialName, placement: initial, onSaved }: {
   url: string;
   nameField: "name" | "location";
-  initial: Editable;
+  name: string;
+  placement: Placement;
   onSaved: () => void;
 }) {
-  const [name, setName] = useState(String(initial[nameField] ?? ""));
+  const [name, setName] = useState(initialName);
   const [rack, setRack] = useState(String(initial.rack));
   const [position, setPosition] = useState(String(initial.position + 1)); // shown as U1-based
   const [zone, setZone] = useState(String(initial.zone));

@@ -2,16 +2,18 @@ import { useState } from "react";
 import { useDashboardData } from "../useDashboardData";
 import { formatTemp } from "../heat";
 import { Notifications } from "./Notifications";
-import { RackView } from "./RackView";
+import { RackView, type Selection } from "./RackView";
 import { SensorPanel } from "./SensorPanel";
 import { ServerPanel } from "./ServerPanel";
 
 export function Dashboard() {
   const { servers, sensors, temps, error, refresh } = useDashboardData();
-  const [selected, setSelected] = useState<string>();
-  const [selectedSensor, setSelectedSensor] = useState<string>();
-  const server = servers.find((s) => s.serial_number === selected);
-  const sensor = sensors.find((s) => s.sensor_id === selectedSensor);
+  const [selection, setSelection] = useState<Selection>();
+  const toggle = (next: Selection) =>
+    setSelection((cur) => (cur?.kind === next.kind && cur.id === next.id ? undefined : next));
+  const close = () => setSelection(undefined);
+  const server = selection?.kind === "server" ? servers.find((s) => s.serial_number === selection.id) : undefined;
+  const sensor = selection?.kind === "sensor" ? sensors.find((s) => s.sensor_id === selection.id) : undefined;
 
   const intake = temps.servers.map((r) => r.value).filter((v): v is number => v != null);
   const unhealthy = servers.filter((s) => s.health !== "OK").length;
@@ -31,24 +33,16 @@ export function Dashboard() {
           servers={servers}
           sensors={sensors}
           temps={temps}
-          selected={selected}
-          selectedSensor={selectedSensor}
-          onSelect={(id) => {
-            setSelectedSensor(undefined);
-            setSelected(id === selected ? undefined : id);
-          }}
-          onSelectSensor={(id) => {
-            setSelected(undefined);
-            setSelectedSensor(id === selectedSensor ? undefined : id);
-          }}
+          selection={selection}
+          onSelect={toggle}
         />
         {server && (
           <ServerPanel key={server.serial_number} server={server} onSaved={refresh}
-            onClose={() => setSelected(undefined)} />
+            onClose={close} />
         )}
         {sensor && (
           <SensorPanel key={sensor.sensor_id} sensor={sensor} onSaved={refresh}
-            onClose={() => setSelectedSensor(undefined)} />
+            onClose={close} />
         )}
       </div>
     </section>

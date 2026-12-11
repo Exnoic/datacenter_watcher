@@ -3,9 +3,12 @@ from fastapi.testclient import TestClient
 from sqlmodel import Session, SQLModel, create_engine, select
 from sqlmodel.pool import StaticPool
 
+import inventory
 import main
 from db import get_session
+from health_check import airflow_key
 from models import Notification, Sensor, Server
+from poller import server_health_key
 
 
 @pytest.fixture
@@ -48,6 +51,7 @@ def test_partial_update_leaves_other_fields(client):
 @pytest.mark.parametrize("body", [
     {"name": "   "}, {"name": "x" * 101}, {"rack": -1}, {"position": -1},
     {"serial_number": "new"}, {"ip": "1.2.3.4"},
+    {"position": 9_999_999_999}, {"rack": 10_000}, {"zone": 1000},  # would overflow / be absurd
 ])
 def test_invalid_server_update_rejected(client, body):
     c, _ = client
@@ -79,10 +83,29 @@ def test_edit_sensor(client):
     assert c.patch("/api/sensors/T1", json={"location": ""}).status_code == 422
 
 
+def test_null_fields_are_left_unchanged(client):
+    c, _ = client
+    r = c.patch("/api/servers/S1", json={"name": None, "zone": 4}).json()
+    assert (r["name"], r["zone"]) == ("redfish-S1", 4)
+
+
+def test_lost_slot_race_is_409_and_rolled_back(client, monkeypatch):
+    """The pre-check passes but the unique constraint still rejects the commit."""
+    c, eng = client
+    monkeypatch.setattr(inventory, "_check_free", lambda *a: None)
+    r = c.patch("/api/servers/S1", json={"name": "web-01", "position": 1})
+    assert r.status_code == 409
+    with Session(eng) as s:
+        assert (s.get(Server, "S1").name, s.get(Server, "S1").position) == ("redfish-S1", 0)
+        assert "server_health:redfish-S1:rack1" in {n.key for n in s.exec(select(Notification)).all()}
+
+
 def test_rename_and_move_keep_active_alert_attached(client):
     c, eng = client
     c.patch("/api/servers/S1", json={"name": "web-01", "rack": 2})
     c.patch("/api/sensors/T1", json={"rack": 2})
     with Session(eng) as s:
         keys = {n.key for n in s.exec(select(Notification)).all()}
-    assert keys == {"server_health:web-01:rack2", "airflow:sensorT1:rack2"}
+        expected = {server_health_key(s.get(Server, "S1")), airflow_key(s.get(Sensor, "T1"))}
+    assert keys == expected
+    assert "web-01" in server_health_key(Server(serial_number="x", name="web-01", rack=2))
